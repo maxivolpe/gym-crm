@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Spring Boot como "parent": hereda el BOM que fija las versiones de Spring, SLF4J/Logback,
+         JUnit, Mockito, etc., y deja preconfigurados los plugins de compilacion, test y empaquetado.
+         Antes esas versiones se listaban a mano en <properties>; ahora las gestiona Boot. -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.4.1</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.gymcrm</groupId>
+    <artifactId>gym-crm</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+
+    <name>Gym CRM - Spring AOP</name>
+    <description>Gym CRM sobre Spring Boot con aspectos de logging (argumentos, valor de retorno y
+        tiempo de ejecucion) via Spring AOP.</description>
+
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- Nucleo de Spring Boot: contenedor IoC + inyeccion de dependencias + logging
+             (SLF4J + Logback vienen transitivos). Reemplaza a spring-context + slf4j-api +
+             logback-classic que se declaraban sueltos. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+
+        <!-- LA dependencia que pide la consigna. Trae spring-aop + aspectjweaver y, por la
+             autoconfiguracion de Boot (AopAutoConfiguration), habilita @EnableAspectJAutoProxy
+             solo: no hay que anotarlo a mano. Es lo que permite que LoggingAspect intercepte los
+             metodos marcados con las anotaciones. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+
+        <!-- Testing: JUnit 5 + Mockito + AssertJ + spring-test + utilidades de test de Boot,
+             en un solo starter con versiones alineadas. Reemplaza junit-jupiter,
+             junit-platform-launcher, mockito-core, mockito-junit-jupiter y spring-test sueltos. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Empaqueta un jar ejecutable y habilita `mvn spring-boot:run` para la demo. -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+
+            <!-- JaCoCo: se mantiene del proyecto original. Version pineada (el parent de Boot 3.4.1
+                 no la gestiona); el reporte y el chequeo de 80% de lineas quedan igual
+                 (haltOnFailure=false: avisa pero no rompe el build). -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.15</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>check</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.80</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                            <haltOnFailure>false</haltOnFailure>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

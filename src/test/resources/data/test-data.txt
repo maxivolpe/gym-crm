@@ -1,0 +1,7 @@
+# archivo de datos usado solo por StorageInitializerTest
+
+TRAINEE;1;Test;Trainee;Test.Trainee;pw12345678;true;2001-02-03;Test Address
+
+TRAINER;1;Test;Trainer;Test.Trainer;pw12345678;true;YOGA
+
+TRAINING;1;1;1;Test Training;YOGA;2026-01-01;30

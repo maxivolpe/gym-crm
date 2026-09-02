@@ -1,0 +1,21 @@
+# Datos semilla para el gym CRM. StorageInitializer (un BeanPostProcessor) lee este archivo
+# al arrancar el contexto de Spring y precarga los 3 Maps (traineeStorage, trainerStorage,
+# trainingStorage) antes de que ningun DAO los use.
+#
+# Las lineas que empiezan con "#" y las lineas vacias se ignoran.
+# Los campos van separados por ";". El primer campo indica el tipo de registro.
+#
+# TRAINEE;id;firstName;lastName;username;password;active;dateOfBirth;address
+# TRAINER;id;firstName;lastName;username;password;active;specialization
+# TRAINING;id;traineeId;trainerId;trainingName;trainingType;trainingDate;trainingDurationMinutes
+
+TRAINEE;1;John;Doe;John.Doe;aB3dE9fG1h;true;1995-05-10;123 Main St
+TRAINEE;2;Alice;Wong;Alice.Wong;xT7pQ2mN8s;true;1998-08-22;456 Oak Ave
+TRAINEE;3;Mark;Lopez;Mark.Lopez;qW9eR2tY6u;true;2000-11-02;789 Pine Rd
+
+TRAINER;1;Mike;Smith;Mike.Smith;kL9wE2rT5y;true;FITNESS
+TRAINER;2;Sara;Connor;Sara.Connor;pO4iU7yH2j;true;YOGA
+
+TRAINING;1;1;1;Morning Fitness;FITNESS;2026-08-10;60
+TRAINING;2;2;2;Evening Yoga;YOGA;2026-08-11;45
+TRAINING;3;3;1;Strength Basics;RESISTANCE;2026-08-12;50

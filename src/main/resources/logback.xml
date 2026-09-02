@@ -1,0 +1,20 @@
+<configuration>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!--
+        Nivel DEBUG solo para nuestro propio codigo (com.gymcrm): asi vemos el detalle interno
+        (ej. "TraineeDao inicializado con N registros") sin ensuciar la salida con el ruido de
+        las librerias de Spring, que se quedan en el nivel INFO del root.
+    -->
+    <logger name="com.gymcrm" level="DEBUG"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+</configuration>
