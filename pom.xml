@@ -26,6 +26,13 @@
     <properties>
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <!-- El BOM de Spring Boot 3.4.1 fija Mockito 5.14.2 / Byte Buddy 1.15.11, y esa version
+             de Byte Buddy no soporta JDK 25+. Se sube a versiones que si (y son, ademas, las que
+             ya usaba este proyecto antes de la conversion a Boot). Asi los tests con @Mock
+             funcionan tanto en JDK 21 como en JDK 26. -->
+        <mockito.version>5.23.0</mockito.version>
+        <byte-buddy.version>1.17.7</byte-buddy.version>
     </properties>
 
     <dependencies>
