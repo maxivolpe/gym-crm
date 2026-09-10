@@ -1,21 +1,31 @@
 package com.gymcrm.service;
 
 import com.gymcrm.domain.Trainer;
-import com.gymcrm.domain.TrainingType;
 
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Analogo a {@link TraineeService}: salvo {@link #createTrainerProfile}, todos los metodos
+ * autentican primero (Nota 2). La especialidad llega como texto ("YOGA") y se resuelve contra el
+ * catalogo {@code training_types}.
+ */
 public interface TrainerService {
 
-    Trainer createTrainerProfile(String firstName, String lastName, TrainingType specialization);
+    Trainer createTrainerProfile(String firstName, String lastName, String specializationName);
 
-    Trainer updateTrainerProfile(Long id, String firstName, String lastName,
-                                  TrainingType specialization, boolean active);
+    Trainer updateTrainerProfile(String username, String password, Long id, String firstName,
+                                  String lastName, String specializationName, boolean active);
 
-    Optional<Trainer> getTrainerById(Long id);
+    /** Activa o desactiva el propio perfil (requerimiento 12). No idempotente (Nota 6). */
+    void setTrainerActive(String username, String password, boolean active);
 
-    Optional<Trainer> getTrainerByUsername(String username);
+    /** Perfil del propio usuario autenticado (requerimiento 5). */
+    Optional<Trainer> getTrainerByUsername(String username, String password);
 
-    List<Trainer> getAllTrainers();
+    List<Trainer> getAllTrainers(String username, String password);
+
+    /** Trainers activos que todavia no estan asignados al trainee indicado (requerimiento 17).
+     *  {@code traineeUsername} es tambien la credencial que autentica. */
+    List<Trainer> getUnassignedTrainers(String traineeUsername, String password);
 }

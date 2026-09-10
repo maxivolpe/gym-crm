@@ -44,13 +44,34 @@
             <artifactId>spring-boot-starter</artifactId>
         </dependency>
 
-        <!-- LA dependencia que pide la consigna. Trae spring-aop + aspectjweaver y, por la
-             autoconfiguracion de Boot (AopAutoConfiguration), habilita @EnableAspectJAutoProxy
-             solo: no hay que anotarlo a mano. Es lo que permite que LoggingAspect intercepte los
-             metodos marcados con las anotaciones. -->
+        <!-- LA dependencia que pide la consigna del modulo de AOP. Trae spring-aop + aspectjweaver
+             y, por la autoconfiguracion de Boot (AopAutoConfiguration), habilita
+             @EnableAspectJAutoProxy solo: no hay que anotarlo a mano. Es lo que permite que
+             LoggingAspect intercepte los metodos marcados con las anotaciones. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+
+        <!-- LA dependencia que pide la consigna de este modulo (Task_Hibernate). Trae Hibernate
+             (el proveedor JPA), jakarta.persistence-api, spring-orm, spring-tx y el pool HikariCP.
+             Por la autoconfiguracion de Boot (DataSourceAutoConfiguration + HibernateJpaAutoConfiguration)
+             quedan listos sin XML: el DataSource, el EntityManagerFactory, un JpaTransactionManager
+             y el soporte de @Transactional por anotacion (Nota 15 del enunciado). Sobre esta base se
+             reescriben los DAO en memoria para que hablen con la BD via EntityManager (Fase 2). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- DBMS elegido (Nota 16: "Configure Hibernate for work with DBMS that you choose").
+             H2 en memoria: no requiere instalacion ni servidor, nace y muere con la app, y es el
+             mismo motor que usaran los tests de persistencia (@DataJpaTest). Scope runtime: solo
+             hace falta el driver al ejecutar, no al compilar. La version la fija el BOM de Boot. -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
         </dependency>
 
         <!-- Testing: JUnit 5 + Mockito + AssertJ + spring-test + utilidades de test de Boot,

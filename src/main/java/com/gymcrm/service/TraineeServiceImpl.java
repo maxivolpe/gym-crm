@@ -4,37 +4,49 @@ import com.gymcrm.aspect.EnableArgumentLogging;
 import com.gymcrm.aspect.EnableExecutionTimeLogging;
 import com.gymcrm.aspect.EnableReturnValueLogging;
 import com.gymcrm.dao.TraineeDao;
+import com.gymcrm.dao.TrainerDao;
 import com.gymcrm.domain.Trainee;
+import com.gymcrm.domain.Trainer;
+import com.gymcrm.domain.User;
 import com.gymcrm.exception.EntityNotFoundException;
+import com.gymcrm.exception.ValidationException;
 import com.gymcrm.util.CredentialsGenerator;
+import com.gymcrm.util.Validations;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
- * Logica de negocio para Trainee: aca vive el "como se arma un perfil", mientras que
- * {@link TraineeDao} solo sabe "como se guarda".
- *
- * <p>Las dependencias obligatorias se inyectan por CONSTRUCTOR: quedan {@code final} (nadie las
- * cambia despues), es imposible crear el Service sin ellas, y el constructor es la lista explicita
- * de lo que esta clase necesita. Al haber un unico constructor, Spring lo usa para el autowiring
- * sin que haga falta {@code @Autowired}.</p>
+ * Logica de negocio para Trainee. {@code @Transactional} a nivel de clase (Nota 15); lecturas
+ * {@code readOnly}. Salvo el alta, todos los metodos empiezan autenticando (Nota 2) y los
+ * create/update validan campos obligatorios con {@link Validations} (Nota 3).
  */
 @Service
+@Transactional
 public class TraineeServiceImpl implements TraineeService {
 
     private static final Logger log = LoggerFactory.getLogger(TraineeServiceImpl.class);
 
     private final TraineeDao traineeDao;
+    private final TrainerDao trainerDao;
     private final CredentialsGenerator credentialsGenerator;
+    private final AuthenticationService authenticationService;
 
-    public TraineeServiceImpl(TraineeDao traineeDao, CredentialsGenerator credentialsGenerator) {
+    public TraineeServiceImpl(TraineeDao traineeDao, TrainerDao trainerDao,
+                              CredentialsGenerator credentialsGenerator,
+                              AuthenticationService authenticationService) {
         this.traineeDao = traineeDao;
+        this.trainerDao = trainerDao;
         this.credentialsGenerator = credentialsGenerator;
+        this.authenticationService = authenticationService;
     }
 
     @Override
@@ -42,9 +54,13 @@ public class TraineeServiceImpl implements TraineeService {
     @EnableReturnValueLogging
     @EnableExecutionTimeLogging
     public Trainee createTraineeProfile(String firstName, String lastName, LocalDate dateOfBirth, String address) {
+        Validations.requireText(firstName, "firstName");
+        Validations.requireText(lastName, "lastName");
+
         String username = credentialsGenerator.generateUsername(firstName, lastName);
         String password = credentialsGenerator.generatePassword();
-        Trainee trainee = new Trainee(firstName, lastName, username, password, true, dateOfBirth, address);
+        User user = new User(firstName, lastName, username, password, true);
+        Trainee trainee = new Trainee(user, dateOfBirth, address);
         Trainee created = traineeDao.create(trainee);
         log.info("Perfil de trainee creado para {} {} (username={})", firstName, lastName, username);
         return created;
@@ -53,52 +69,90 @@ public class TraineeServiceImpl implements TraineeService {
     @Override
     @EnableArgumentLogging
     @EnableExecutionTimeLogging
-    public Trainee updateTraineeProfile(Long id, String firstName, String lastName, LocalDate dateOfBirth,
-                                         String address, boolean active) {
+    public Trainee updateTraineeProfile(String username, String password, Long id, String firstName,
+                                         String lastName, LocalDate dateOfBirth, String address, boolean active) {
+        authenticationService.authenticate(username, password);
+        Validations.requireNotNull(id, "id");
+        Validations.requireText(firstName, "firstName");
+        Validations.requireText(lastName, "lastName");
+
         Trainee existing = traineeDao.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con id " + id));
 
-        // El DAO en memoria guarda la referencia directa: "existing" ES el mismo objeto que vive
-        // dentro del Map. Si le hicieramos setX(...) aca, el storage quedaria modificado ANTES de
-        // llamar a update() (y quedaria modificado igual aunque despues fallara una validacion).
-        // Para no depender de ese efecto colateral, armamos un objeto nuevo y dejamos que el DAO
-        // reemplace el guardado. username y password no cambian en un update de perfil (se generan
-        // una sola vez al crear la cuenta), asi que se copian tal cual desde el existente.
-        Trainee updated = new Trainee();
-        updated.setUserId(existing.getUserId());
-        updated.setUsername(existing.getUsername());
-        updated.setPassword(existing.getPassword());
-        updated.setFirstName(firstName);
-        updated.setLastName(lastName);
-        updated.setDateOfBirth(dateOfBirth);
-        updated.setAddress(address);
-        updated.setActive(active);
+        // Entidad GESTIONADA: mutarla alcanza, el dirty-checking persiste al commit. username y
+        // password no se tocan en un update de perfil (se generan una unica vez al crear la cuenta).
+        User user = existing.getUser();
+        user.setFirstName(firstName);
+        user.setLastName(lastName);
+        user.setActive(active);
+        existing.setDateOfBirth(dateOfBirth);
+        existing.setAddress(address);
 
-        Trainee saved = traineeDao.update(updated);
+        Trainee saved = traineeDao.update(existing);
         log.info("Perfil de trainee actualizado: id={}", id);
         return saved;
     }
 
     @Override
-    public void deleteTraineeProfile(Long id) {
-        traineeDao.delete(id);
-        log.info("Perfil de trainee eliminado: id={}", id);
+    public void setTraineeActive(String username, String password, boolean active) {
+        authenticationService.authenticate(username, password);
+        Trainee trainee = traineeDao.findByUsername(username)
+                .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
+
+        // No idempotente (Nota 6): pedir el estado en el que ya esta es un error, no un no-op.
+        if (trainee.getUser().isActive() == active) {
+            throw new ValidationException(
+                    "El trainee ya esta " + (active ? "activo" : "inactivo"));
+        }
+        trainee.getUser().setActive(active);
+        log.info("Trainee username={} paso a active={}", username, active);
     }
 
     @Override
-    public Optional<Trainee> getTraineeById(Long id) {
-        return traineeDao.findById(id);
+    public void deleteTraineeProfile(String username, String password) {
+        authenticationService.authenticate(username, password);
+        Trainee trainee = traineeDao.findByUsername(username)
+                .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
+        traineeDao.delete(trainee.getId());
+        log.info("Perfil de trainee eliminado: username={}", username);
     }
 
     @Override
-    public Optional<Trainee> getTraineeByUsername(String username) {
+    @Transactional(readOnly = true)
+    public Optional<Trainee> getTraineeByUsername(String username, String password) {
+        authenticationService.authenticate(username, password);
         return traineeDao.findByUsername(username);
     }
 
     @Override
     @EnableReturnValueLogging
     @EnableExecutionTimeLogging
-    public List<Trainee> getAllTrainees() {
+    @Transactional(readOnly = true)
+    public List<Trainee> getAllTrainees(String username, String password) {
+        authenticationService.authenticate(username, password);
         return traineeDao.findAll();
+    }
+
+    @Override
+    public List<Trainer> updateTraineeTrainers(String username, String password, List<Long> trainerIds) {
+        authenticationService.authenticate(username, password);
+        Validations.requireNotNull(trainerIds, "trainerIds");
+
+        Trainee trainee = traineeDao.findByUsername(username)
+                .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
+
+        Set<Trainer> nuevos = new HashSet<>();
+        for (Long trainerId : trainerIds) {
+            Trainer trainer = trainerDao.findById(trainerId)
+                    .orElseThrow(() -> new EntityNotFoundException("No existe Trainer con id " + trainerId));
+            nuevos.add(trainer);
+        }
+
+        // Trainee es el lado dueño del @ManyToMany: reemplazar la coleccion regenera las filas de
+        // trainees_trainers al hacer flush.
+        trainee.getTrainers().clear();
+        trainee.getTrainers().addAll(nuevos);
+        log.info("Lista de trainers del trainee username={} actualizada a {} entradas", username, nuevos.size());
+        return new ArrayList<>(trainee.getTrainers());
     }
 }

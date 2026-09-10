@@ -18,4 +18,10 @@ public interface TrainerDao {
     List<Trainer> findAll();
 
     boolean usernameExists(String username);
+
+    /**
+     * Trainers ACTIVOS que todavia no estan en la lista de trainers del trainee indicado
+     * (requerimiento 17).
+     */
+    List<Trainer> findNotAssignedToTrainee(String traineeUsername);
 }

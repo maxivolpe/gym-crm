@@ -1,27 +1,51 @@
 package com.gymcrm.domain;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
 import java.util.Objects;
 
 /**
- * Campos comunes a cualquier persona que usa el sistema (Trainee o Trainer).
- * En el diagrama del enunciado, User es la superclase de la que heredan Trainer y Trainee
- * (flecha con triangulo hueco = herencia). No es una entidad que se persista por si sola:
- * no tiene su propio storage ni DAO, solo existe para no repetir estos 5 campos en las dos
- * subclases (principio DRY).
+ * Identidad y credenciales comunes a un Trainee o un Trainer (tabla {@code users}).
+ *
+ * <p>En el modulo anterior {@code User} era una superclase ABSTRACTA de la que Trainee y Trainer
+ * HEREDABAN. Ahora, segun la Nota 4 del enunciado ("Users tiene relacion padre-hijo uno-a-uno con
+ * Trainer y Trainee"), pasa a ser una entidad propia a la que Trainee y Trainer APUNTAN por
+ * {@code @OneToOne} (composicion en lugar de herencia). Desde un Trainee se accede a estos campos
+ * como {@code trainee.getUser().getUsername()}.</p>
  */
-public abstract class User {
+@Entity
+@Table(name = "users")
+public class User {
 
-    private Long userId;
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "first_name", nullable = false)
     private String firstName;
+
+    @Column(name = "last_name", nullable = false)
     private String lastName;
+
+    @Column(nullable = false, unique = true)
     private String username;
+
+    @Column(nullable = false)
     private String password;
+
+    @Column(name = "is_active", nullable = false)
     private boolean active;
 
-    protected User() {
+    /** Requerido por JPA. */
+    public User() {
     }
 
-    protected User(String firstName, String lastName, String username, String password, boolean active) {
+    public User(String firstName, String lastName, String username, String password, boolean active) {
         this.firstName = firstName;
         this.lastName = lastName;
         this.username = username;
@@ -29,12 +53,12 @@ public abstract class User {
         this.active = active;
     }
 
-    public Long getUserId() {
-        return userId;
+    public Long getId() {
+        return id;
     }
 
-    public void setUserId(Long userId) {
-        this.userId = userId;
+    public void setId(Long id) {
+        this.id = id;
     }
 
     public String getFirstName() {
@@ -80,35 +104,32 @@ public abstract class User {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        // getClass() (no instanceof) para que un Trainee nunca sea "igual" a un Trainer aunque
-        // compartan el mismo userId por casualidad: son namespaces de id distintos.
         if (o == null || getClass() != o.getClass()) return false;
         User user = (User) o;
-        // Una entidad sin id asignado todavia (recien instanciada, aun no persistida) solo es igual
-        // a si misma: dos "new Trainee()" distintos NO son el mismo trainee aunque ambos tengan
-        // userId == null. Sin este guard, Objects.equals(null, null) los daria por iguales y se
-        // pisarian dentro de un HashSet / como clave de un Map.
-        if (userId == null || user.userId == null) return false;
-        return userId.equals(user.userId);
+        // Una entidad sin id todavia (recien instanciada, aun no persistida) solo es igual a si
+        // misma: dos "new User()" distintos NO son el mismo user aunque ambos tengan id == null.
+        if (id == null || user.id == null) return false;
+        return id.equals(user.id);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(getClass(), userId);
+        return Objects.hash(getClass(), id);
     }
 
     /**
-     * OJO: a proposito NO se incluye el password aca. toString() es lo primero que termina en un
-     * log (log.info("Trainee creado: {}", trainee)), y el criterio de logging del enunciado exige
-     * no exponer datos sensibles.
+     * OJO: a proposito NO se incluye el password real aca. toString() es lo primero que termina en
+     * un log ({@code log.info("Trainee creado: {}", trainee)}), y el criterio de logging del
+     * enunciado exige no exponer datos sensibles.
      */
     @Override
     public String toString() {
-        return "userId=" + userId +
+        return "User{id=" + id +
                 ", firstName='" + firstName + '\'' +
                 ", lastName='" + lastName + '\'' +
                 ", username='" + username + '\'' +
                 ", password='****'" +
-                ", active=" + active;
+                ", active=" + active +
+                '}';
     }
 }

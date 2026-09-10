@@ -1,59 +1,89 @@
 package com.gymcrm.domain;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+
 import java.time.LocalDate;
 import java.util.Objects;
 
 /**
- * Une a un Trainee con un Trainer en una fecha concreta. Guarda solo los IDs (no los objetos
- * Trainee/Trainer completos, tal cual pide el diagrama con "Trainee Id" / "Trainer Id") para
- * que el Map de trainings no quede acoplado a los otros dos Maps ni corra riesgo de guardar
- * una copia desactualizada del perfil.
+ * Une a un Trainee con un Trainer en una fecha concreta (tabla {@code trainings}). En el modulo
+ * anterior guardaba los IDs sueltos ({@code Long traineeId/trainerId}); ahora, con Hibernate, son
+ * asociaciones {@code @ManyToOne} de verdad, mapeadas por FK (Nota 10). El tipo de entrenamiento
+ * tambien es una FK al catalogo {@link TrainingType} (Nota 14).
  */
+@Entity
+@Table(name = "trainings")
 public class Training {
 
-    private Long trainingId;
-    private Long traineeId;
-    private Long trainerId;
-    private String trainingName;
-    private TrainingType trainingType;
-    private LocalDate trainingDate;
-    private int trainingDuration; // duracion en minutos
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
 
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "trainee_id", nullable = false)
+    private Trainee trainee;
+
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "trainer_id", nullable = false)
+    private Trainer trainer;
+
+    @Column(name = "training_name", nullable = false)
+    private String trainingName;
+
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "training_type_id", nullable = false)
+    private TrainingType trainingType;
+
+    @Column(name = "training_date", nullable = false)
+    private LocalDate trainingDate;
+
+    /** Duracion en minutos. Tipo numerico (Nota 8). */
+    @Column(name = "training_duration", nullable = false)
+    private int trainingDuration;
+
+    /** Requerido por JPA. */
     public Training() {
     }
 
-    public Training(Long traineeId, Long trainerId, String trainingName, TrainingType trainingType,
-                     LocalDate trainingDate, int trainingDuration) {
-        this.traineeId = traineeId;
-        this.trainerId = trainerId;
+    public Training(Trainee trainee, Trainer trainer, String trainingName, TrainingType trainingType,
+                    LocalDate trainingDate, int trainingDuration) {
+        this.trainee = trainee;
+        this.trainer = trainer;
         this.trainingName = trainingName;
         this.trainingType = trainingType;
         this.trainingDate = trainingDate;
         this.trainingDuration = trainingDuration;
     }
 
-    public Long getTrainingId() {
-        return trainingId;
+    public Long getId() {
+        return id;
     }
 
-    public void setTrainingId(Long trainingId) {
-        this.trainingId = trainingId;
+    public void setId(Long id) {
+        this.id = id;
     }
 
-    public Long getTraineeId() {
-        return traineeId;
+    public Trainee getTrainee() {
+        return trainee;
     }
 
-    public void setTraineeId(Long traineeId) {
-        this.traineeId = traineeId;
+    public void setTrainee(Trainee trainee) {
+        this.trainee = trainee;
     }
 
-    public Long getTrainerId() {
-        return trainerId;
+    public Trainer getTrainer() {
+        return trainer;
     }
 
-    public void setTrainerId(Long trainerId) {
-        this.trainerId = trainerId;
+    public void setTrainer(Trainer trainer) {
+        this.trainer = trainer;
     }
 
     public String getTrainingName() {
@@ -93,25 +123,23 @@ public class Training {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         Training training = (Training) o;
-        // Mismo criterio que en User#equals: un Training sin id todavia solo es igual a si mismo,
-        // no a cualquier otro Training recien creado que tambien tenga trainingId == null.
-        if (trainingId == null || training.trainingId == null) return false;
-        return trainingId.equals(training.trainingId);
+        if (id == null || training.id == null) return false;
+        return id.equals(training.id);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(trainingId);
+        return Objects.hash(id);
     }
 
+    /** Referencia a trainee/trainer solo por id para no navegar el grafo completo al loguear. */
     @Override
     public String toString() {
-        return "Training{" +
-                "trainingId=" + trainingId +
-                ", traineeId=" + traineeId +
-                ", trainerId=" + trainerId +
+        return "Training{id=" + id +
+                ", trainee=" + (trainee != null ? trainee.getId() : null) +
+                ", trainer=" + (trainer != null ? trainer.getId() : null) +
                 ", trainingName='" + trainingName + '\'' +
-                ", trainingType=" + trainingType +
+                ", trainingType=" + (trainingType != null ? trainingType.getName() : null) +
                 ", trainingDate=" + trainingDate +
                 ", trainingDuration=" + trainingDuration +
                 '}';

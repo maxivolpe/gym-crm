@@ -2,101 +2,88 @@ package com.gymcrm.dao;
 
 import com.gymcrm.domain.Trainee;
 import com.gymcrm.exception.EntityNotFoundException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Implementacion en memoria de {@link TraineeDao}. No habla con ninguna base de datos: todo vive
- * en el Map "traineeStorage" que Spring nos inyecta (ver StorageConfig).
+ * Implementacion de {@link TraineeDao} sobre Hibernate/JPA. Reemplaza a la version en memoria
+ * (un {@code Map}) del modulo anterior.
  *
- * <p>Por que @Autowired esta en el SETTER y no en el constructor: el enunciado pide
- * explicitamente que el storage se inyecte en los DAOs "usando autowiring" y reserva la
- * inyeccion por constructor para el unico punto donde es obligatoria (Services -> Facade). Es
- * una eleccion pedagogica del ejercicio: tu resumen recomienda constructor para dependencias
- * obligatorias, pero aca el objetivo es practicar los dos mecanismos de forma deliberada.</p>
+ * <p>Usa el {@link EntityManager} que inyecta el contenedor via {@code @PersistenceContext}: es
+ * el EM "de la transaccion en curso", gestionado por Spring. El DAO no abre ni cierra
+ * transacciones — de eso se ocupa la capa de servicio ({@code @Transactional}).</p>
  */
 @Repository
 public class TraineeDaoImpl implements TraineeDao {
 
     private static final Logger log = LoggerFactory.getLogger(TraineeDaoImpl.class);
 
-    private Map<Long, Trainee> storage;
-    private AtomicLong idSequence;
-
-    @Autowired
-    public void setStorage(@Qualifier("traineeStorage") Map<Long, Trainee> storage) {
-        this.storage = storage;
-        // El storage puede llegar pre-cargado con datos semilla (ver StorageInitializer), asi que
-        // el contador de IDs nuevos tiene que arrancar despues del ID mas alto ya presente, y no
-        // en un numero fijo, para no pisar registros existentes.
-        long maxExistingId = storage.keySet().stream()
-                .mapToLong(Long::longValue)
-                .max()
-                .orElse(0L);
-        this.idSequence = new AtomicLong(maxExistingId);
-        log.debug("TraineeDao inicializado con {} registros existentes, proximo id sera {}",
-                storage.size(), idSequence.get() + 1);
-    }
+    @PersistenceContext
+    private EntityManager em;
 
     @Override
     public Trainee create(Trainee trainee) {
-        long id = idSequence.incrementAndGet();
-        trainee.setUserId(id);
-        storage.put(id, trainee);
-        log.info("Trainee creado: id={}, username={}", id, trainee.getUsername());
+        em.persist(trainee);
+        log.info("Trainee creado: id={}, username={}", trainee.getId(), trainee.getUser().getUsername());
         return trainee;
     }
 
     @Override
     public Trainee update(Trainee trainee) {
-        Long id = trainee.getUserId();
-        if (!storage.containsKey(id)) {
+        Long id = trainee.getId();
+        if (id == null || em.find(Trainee.class, id) == null) {
             log.warn("Intento de actualizar un Trainee inexistente: id={}", id);
             throw new EntityNotFoundException("No existe Trainee con id " + id);
         }
-        storage.put(id, trainee);
-        log.info("Trainee actualizado: id={}, username={}", id, trainee.getUsername());
-        return trainee;
+        Trainee merged = em.merge(trainee);
+        log.info("Trainee actualizado: id={}", merged.getId());
+        return merged;
     }
 
     @Override
     public void delete(Long id) {
-        Trainee removed = storage.remove(id);
-        if (removed == null) {
+        Trainee trainee = em.find(Trainee.class, id);
+        if (trainee == null) {
             log.warn("Intento de borrar un Trainee inexistente: id={}", id);
             throw new EntityNotFoundException("No existe Trainee con id " + id);
         }
-        log.info("Trainee eliminado: id={}", id);
+        // El cascade REMOVE de Trainee.trainings borra sus trainings; el cascade ALL de
+        // Trainee.user borra la fila de users (Nota 7: hard delete + cascada).
+        em.remove(trainee);
+        log.info("Trainee eliminado: id={} (trainings y user en cascada)", id);
     }
 
     @Override
     public Optional<Trainee> findById(Long id) {
-        return Optional.ofNullable(storage.get(id));
+        return Optional.ofNullable(em.find(Trainee.class, id));
     }
 
     @Override
     public Optional<Trainee> findByUsername(String username) {
-        return storage.values().stream()
-                .filter(t -> t.getUsername().equals(username))
+        return em.createQuery(
+                        "select t from Trainee t where t.user.username = :username", Trainee.class)
+                .setParameter("username", username)
+                .getResultStream()
                 .findFirst();
     }
 
     @Override
     public List<Trainee> findAll() {
-        return List.copyOf(storage.values());
+        return em.createQuery("select t from Trainee t", Trainee.class).getResultList();
     }
 
     @Override
     public boolean usernameExists(String username) {
-        return findByUsername(username).isPresent();
+        Long count = em.createQuery(
+                        "select count(t) from Trainee t where t.user.username = :username", Long.class)
+                .setParameter("username", username)
+                .getSingleResult();
+        return count != null && count > 0;
     }
 }

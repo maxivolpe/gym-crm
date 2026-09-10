@@ -1,130 +1,114 @@
 package com.gymcrm.dao;
 
 import com.gymcrm.domain.Trainee;
+import com.gymcrm.domain.User;
 import com.gymcrm.exception.EntityNotFoundException;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.context.annotation.Import;
 
 import java.time.LocalDate;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * No usamos Mockito aca: el storage es un simple HashMap, asi que probar contra una instancia
- * real es mas simple y mas fiel que mockearlo (test "sociable"). Cada test arranca con su propio
- * Map fresco en @BeforeEach para que sean independientes entre si (principio FIRST: Independent).
+ * Test de "slice" de persistencia: {@code @DataJpaTest} levanta solo la capa JPA (EntityManager +
+ * Hibernate sobre una H2 embebida) y envuelve cada test en una transaccion que hace rollback al
+ * final. {@code @Import} suma el {@code @Repository} bajo prueba, que no entra en el slice por
+ * defecto. Las aserciones son tolerantes a las filas que siembra {@code import.sql}.
  */
+@DataJpaTest
+@Import(TraineeDaoImpl.class)
 class TraineeDaoImplTest {
 
+    @Autowired
     private TraineeDaoImpl dao;
-    private Map<Long, Trainee> storage;
 
-    @BeforeEach
-    void setUp() {
-        dao = new TraineeDaoImpl();
-        storage = new HashMap<>();
-        dao.setStorage(storage);
-    }
+    @Autowired
+    private TestEntityManager em;
 
     private Trainee newTrainee(String username) {
-        return new Trainee("Ana", "Lopez", username, "pass1234A", true,
+        return new Trainee(new User("Ana", "Lopez", username, "pass1234A", true),
                 LocalDate.of(2000, 1, 1), "Calle Falsa 123");
     }
 
     @Test
-    void create_asignaIdsIncrementalesEmpezandoEnUno() {
-        Trainee first = dao.create(newTrainee("Ana.Lopez"));
-        Trainee second = dao.create(newTrainee("Ana.Lopez1"));
-
-        assertEquals(1L, first.getUserId());
-        assertEquals(2L, second.getUserId());
-        assertEquals(2, storage.size());
-    }
-
-    @Test
-    void create_continuaLaSecuenciaDespuesDeDatosPrecargados() {
-        // Simula lo que hace StorageInitializer: el Map ya tiene datos ANTES de que el DAO
-        // reciba el setter, con un id "alto" (5) en el medio de la carga.
-        Trainee seeded = newTrainee("Seed.User");
-        seeded.setUserId(5L);
-        storage.put(5L, seeded);
-
-        // El id sequence se calcula recien cuando se llama a setStorage, asi que hay que
-        // reinvocarlo para simular la inyeccion ocurriendo DESPUES del seed (como pasa en runtime).
-        dao.setStorage(storage);
-
-        Trainee created = dao.create(newTrainee("Nuevo.User"));
-
-        assertEquals(6L, created.getUserId());
-    }
-
-    @Test
-    void update_sobreEntidadExistente_reemplazaLosDatos() {
+    void create_persisteYAsignaId() {
         Trainee created = dao.create(newTrainee("Ana.Lopez"));
+
+        assertNotNull(created.getId());
+        assertNotNull(created.getUser().getId());
+        assertTrue(dao.findById(created.getId()).isPresent());
+    }
+
+    @Test
+    void update_persisteElNuevoValorTrasRecargar() {
+        Trainee created = dao.create(newTrainee("Ana.Update"));
         created.setAddress("Nueva direccion 456");
 
-        Trainee updated = dao.update(created);
+        dao.update(created);
+        em.flush();
+        em.clear();
 
-        assertEquals("Nueva direccion 456", updated.getAddress());
-        assertEquals("Nueva direccion 456", storage.get(created.getUserId()).getAddress());
+        Trainee reloaded = dao.findById(created.getId()).orElseThrow();
+        assertEquals("Nueva direccion 456", reloaded.getAddress());
     }
 
     @Test
     void update_sobreEntidadInexistente_lanzaExcepcion() {
         Trainee ghost = newTrainee("Fantasma");
-        ghost.setUserId(999L);
+        ghost.setId(999_999L);
 
         assertThrows(EntityNotFoundException.class, () -> dao.update(ghost));
     }
 
     @Test
-    void delete_removeLaEntidadDelStorage() {
-        Trainee created = dao.create(newTrainee("Ana.Lopez"));
+    void delete_removeLaEntidad() {
+        Trainee created = dao.create(newTrainee("Ana.Delete"));
+        Long id = created.getId();
 
-        dao.delete(created.getUserId());
+        dao.delete(id);
+        em.flush();
+        em.clear();
 
-        assertTrue(storage.isEmpty());
+        assertTrue(dao.findById(id).isEmpty());
     }
 
     @Test
     void delete_sobreIdInexistente_lanzaExcepcion() {
-        assertThrows(EntityNotFoundException.class, () -> dao.delete(123L));
-    }
-
-    @Test
-    void findById_devuelveVacioSiNoExiste() {
-        assertTrue(dao.findById(42L).isEmpty());
+        assertThrows(EntityNotFoundException.class, () -> dao.delete(999_999L));
     }
 
     @Test
     void findByUsername_encuentraPorUsername() {
-        Trainee created = dao.create(newTrainee("Ana.Lopez"));
+        Trainee created = dao.create(newTrainee("Ana.FindByUser"));
 
-        assertEquals(created.getUserId(), dao.findByUsername("Ana.Lopez").orElseThrow().getUserId());
+        Trainee found = dao.findByUsername("Ana.FindByUser").orElseThrow();
+        assertEquals(created.getId(), found.getId());
     }
 
     @Test
-    void findAll_devuelveTodosLosCreados() {
-        dao.create(newTrainee("Uno"));
-        dao.create(newTrainee("Dos"));
+    void findAll_incluyeLosCreados() {
+        Trainee a = dao.create(newTrainee("Ana.All1"));
+        Trainee b = dao.create(newTrainee("Ana.All2"));
 
-        List<Trainee> all = dao.findAll();
-
-        assertEquals(2, all.size());
+        var ids = dao.findAll().stream().map(Trainee::getId).toList();
+        assertTrue(ids.contains(a.getId()));
+        assertTrue(ids.contains(b.getId()));
     }
 
     @Test
-    void usernameExists_reflejaElEstadoDelStorage() {
-        assertFalse(dao.usernameExists("Ana.Lopez"));
+    void usernameExists_reflejaElEstadoDeLaTabla() {
+        assertFalse(dao.usernameExists("Ana.NoExiste"));
 
-        dao.create(newTrainee("Ana.Lopez"));
+        dao.create(newTrainee("Ana.Exists"));
 
-        assertTrue(dao.usernameExists("Ana.Lopez"));
+        assertTrue(dao.usernameExists("Ana.Exists"));
     }
 }
