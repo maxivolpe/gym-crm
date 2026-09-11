@@ -67,7 +67,10 @@ public class TraineeServiceImpl implements TraineeService {
     }
 
     @Override
-    @EnableArgumentLogging
+    // Sin @EnableArgumentLogging: este metodo recibe el password en texto plano (username, password)
+    // para autenticar, y LoggingAspect loguea los argumentos tal cual via Arrays.toString(...) sin
+    // conocer nombres de parametro (a proposito, ver LoggingAspect). Anotarlo filtraria el password
+    // real al log a nivel INFO. createTraineeProfile (sin credenciales) sigue demostrando este aspecto.
     @EnableExecutionTimeLogging
     public Trainee updateTraineeProfile(String username, String password, Long id, String firstName,
                                          String lastName, LocalDate dateOfBirth, String address, boolean active) {

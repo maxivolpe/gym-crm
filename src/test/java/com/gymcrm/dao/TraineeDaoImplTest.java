@@ -1,6 +1,9 @@
 package com.gymcrm.dao;
 
 import com.gymcrm.domain.Trainee;
+import com.gymcrm.domain.Trainer;
+import com.gymcrm.domain.Training;
+import com.gymcrm.domain.TrainingType;
 import com.gymcrm.domain.User;
 import com.gymcrm.exception.EntityNotFoundException;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,7 @@ import java.time.LocalDate;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,6 +82,45 @@ class TraineeDaoImplTest {
         em.clear();
 
         assertTrue(dao.findById(id).isEmpty());
+    }
+
+    /**
+     * Cubre explicitamente el criterio "Trainee info is accurately deleted using a cascade
+     * delete operation": no alcanza con que desaparezca la fila de trainees, tienen que
+     * desaparecer tambien sus trainings y su user (Nota 7).
+     */
+    @Test
+    void delete_borraEnCascadaLosTrainingsYLaFilaDeUsers() {
+        Trainee created = dao.create(newTrainee("Ana.Cascade"));
+        Long userId = created.getUser().getId();
+        Long traineeId = created.getId();
+
+        TrainingType type = new TrainingType("TEST_CASCADE_TYPE");
+        em.persist(type);
+        Trainer trainer = new Trainer(new User("Carlos", "Diaz", "Carlos.Cascade", "pw", true), type);
+        em.persist(trainer);
+        Long trainerId = trainer.getId();
+
+        // Se recarga el trainee (en vez de reusar 'created') y se limpia el contexto despues de
+        // armar el grafo: asi dao.delete() cascadea sobre el estado REAL persistido, igual que en
+        // produccion, y no sobre objetos Java todavia a medio enlazar en la misma transaccion.
+        Trainee managed = em.find(Trainee.class, traineeId);
+        managed.getTrainers().add(trainer);   // fila en trainees_trainers
+        Training training = new Training(managed, trainer, "Sesion", type, LocalDate.now(), 30);
+        em.persist(training);
+        em.flush();
+        em.clear();
+        Long trainingId = training.getId();
+
+        dao.delete(traineeId);
+        em.flush();
+        em.clear();
+
+        assertTrue(dao.findById(traineeId).isEmpty(), "el trainee ya no existe");
+        assertNull(em.find(Training.class, trainingId), "el training se borro en cascada");
+        assertNull(em.find(User.class, userId), "la fila de users se borro (cascade ALL + orphanRemoval)");
+        // el trainer NO se borra: la cascada es unidireccional, solo hacia lo que "pertenece" al trainee
+        assertNotNull(em.find(Trainer.class, trainerId));
     }
 
     @Test
