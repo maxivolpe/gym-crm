@@ -8,6 +8,7 @@ import com.gymcrm.dao.TrainerDao;
 import com.gymcrm.domain.Trainee;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.User;
+import com.gymcrm.exception.ConflictException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
 import com.gymcrm.util.CredentialsGenerator;
@@ -103,8 +104,10 @@ public class TraineeServiceImpl implements TraineeService {
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
 
         // No idempotente (Nota 6): pedir el estado en el que ya esta es un error, no un no-op.
+        // ConflictException (409), no ValidationException (400): el request esta bien formado, lo
+        // que choca es el estado actual del recurso.
         if (trainee.getUser().isActive() == active) {
-            throw new ValidationException(
+            throw new ConflictException(
                     "El trainee ya esta " + (active ? "activo" : "inactivo"));
         }
         trainee.getUser().setActive(active);
@@ -124,6 +127,12 @@ public class TraineeServiceImpl implements TraineeService {
     @Transactional(readOnly = true)
     public Optional<Trainee> getTraineeByUsername(String username, String password) {
         authenticationService.authenticate(username, password);
+        return traineeDao.findByUsername(username);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Trainee> findByUsername(String username) {
         return traineeDao.findByUsername(username);
     }
 

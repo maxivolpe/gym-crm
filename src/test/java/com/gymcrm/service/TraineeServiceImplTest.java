@@ -7,6 +7,7 @@ import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.TrainingType;
 import com.gymcrm.domain.User;
 import com.gymcrm.exception.AuthenticationException;
+import com.gymcrm.exception.ConflictException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
 import com.gymcrm.util.CredentialsGenerator;
@@ -133,10 +134,10 @@ class TraineeServiceImplTest {
     }
 
     @Test
-    void setTraineeActive_alMismoEstado_lanzaValidationException_noIdempotente() {
+    void setTraineeActive_alMismoEstado_lanzaConflictException_noIdempotente() {
         when(traineeDao.findByUsername("Ana.Lopez")).thenReturn(Optional.of(traineeWith(1L, true)));
 
-        assertThrows(ValidationException.class, () ->
+        assertThrows(ConflictException.class, () ->
                 service.setTraineeActive("Ana.Lopez", "pw", true));
     }
 
@@ -157,6 +158,15 @@ class TraineeServiceImplTest {
 
         assertEquals(Optional.of(trainee), service.getTraineeByUsername("Ana.Lopez", "pw"));
         verify(authenticationService).authenticate("Ana.Lopez", "pw");
+    }
+
+    @Test
+    void findByUsername_noAutenticaYDelegaEnElDao() {
+        Trainee trainee = traineeWith(1L, true);
+        when(traineeDao.findByUsername("Ana.Lopez")).thenReturn(Optional.of(trainee));
+
+        assertEquals(Optional.of(trainee), service.findByUsername("Ana.Lopez"));
+        verify(authenticationService, never()).authenticate(anyString(), anyString());
     }
 
     @Test

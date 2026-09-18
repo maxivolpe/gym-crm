@@ -82,6 +82,33 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!-- LA dependencia de este modulo (Task_Rest): expone Tomcat embebido + Spring MVC
+             (@RestController, DispatcherServlet, HttpMessageConverter/Jackson) para levantar la
+             API REST sobre los services ya existentes. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <!-- Bean Validation (Hibernate Validator) para las anotaciones @NotBlank/@NotNull en los
+             DTO de request (Nota 4: "Implement required validation for each endpoint"). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- Documentacion de la API (Nota 19). Swagger 2 real (Springfox) es incompatible con
+             Boot 3 (nunca migro de javax a jakarta y perdio el shim de AntPathMatcher del que
+             dependia); springdoc-openapi es el reemplazo vigente: usa las mismas anotaciones
+             "Swagger" (paquete io.swagger.v3.oas.annotations, artifact swagger-annotations-jakarta)
+             pero describiendo OpenAPI 3, con una Swagger UI real en /swagger-ui.html. Version
+             pineada porque queda fuera del BOM de Boot. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>2.7.0</version>
+        </dependency>
     </dependencies>
 
     <build>

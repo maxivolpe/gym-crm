@@ -2,7 +2,10 @@
 
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+            <!-- %X{transactionId}: el id que TransactionIdFilter pone en el MDC al llegar cada
+                 request HTTP (Nota 17.1). Al ser thread-local, aparece automaticamente en TODAS
+                 las lineas de log de ese hilo, incluidas las que ya emitia LoggingAspect. -->
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [txId=%X{transactionId}] - %msg%n</pattern>
         </encoder>
     </appender>
 

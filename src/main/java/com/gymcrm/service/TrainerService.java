@@ -23,6 +23,11 @@ public interface TrainerService {
     /** Perfil del propio usuario autenticado (requerimiento 5). */
     Optional<Trainer> getTrainerByUsername(String username, String password);
 
+    /** Busqueda SIN autenticar, para resolver una referencia a OTRO trainer (p. ej. al agendar un
+     *  training o al asignarlo a un trainee) cuyas credenciales el llamador no tiene. El request en
+     *  su conjunto sigue exigiendo autenticacion propia en el metodo que la invoca. */
+    Optional<Trainer> findByUsername(String username);
+
     List<Trainer> getAllTrainers(String username, String password);
 
     /** Trainers activos que todavia no estan asignados al trainee indicado (requerimiento 17).

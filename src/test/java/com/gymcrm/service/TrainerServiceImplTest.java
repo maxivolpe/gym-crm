@@ -6,6 +6,7 @@ import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.TrainingType;
 import com.gymcrm.domain.User;
 import com.gymcrm.exception.AuthenticationException;
+import com.gymcrm.exception.ConflictException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
 import com.gymcrm.util.CredentialsGenerator;
@@ -21,6 +22,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -112,10 +114,10 @@ class TrainerServiceImplTest {
     }
 
     @Test
-    void setTrainerActive_alMismoEstado_lanzaValidationException_noIdempotente() {
+    void setTrainerActive_alMismoEstado_lanzaConflictException_noIdempotente() {
         when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainerWith(1L, false)));
 
-        assertThrows(ValidationException.class, () ->
+        assertThrows(ConflictException.class, () ->
                 service.setTrainerActive("Carlos.Diaz", "pw", false));
     }
 
@@ -133,6 +135,15 @@ class TrainerServiceImplTest {
 
         assertEquals(Optional.of(trainer), service.getTrainerByUsername("Carlos.Diaz", "pw"));
         verify(authenticationService).authenticate("Carlos.Diaz", "pw");
+    }
+
+    @Test
+    void findByUsername_noAutenticaYDelegaEnElDao() {
+        Trainer trainer = trainerWith(1L, true);
+        when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainer));
+
+        assertEquals(Optional.of(trainer), service.findByUsername("Carlos.Diaz"));
+        verify(authenticationService, never()).authenticate(anyString(), anyString());
     }
 
     @Test

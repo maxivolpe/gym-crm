@@ -5,6 +5,7 @@ import com.gymcrm.dao.TrainingTypeDao;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.TrainingType;
 import com.gymcrm.domain.User;
+import com.gymcrm.exception.ConflictException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
 import com.gymcrm.util.CredentialsGenerator;
@@ -88,8 +89,9 @@ public class TrainerServiceImpl implements TrainerService {
         Trainer trainer = trainerDao.findByUsername(username)
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainer con username " + username));
 
+        // ConflictException (409), no ValidationException (400): ver TraineeServiceImpl.setTraineeActive.
         if (trainer.getUser().isActive() == active) {
-            throw new ValidationException(
+            throw new ConflictException(
                     "El trainer ya esta " + (active ? "activo" : "inactivo"));
         }
         trainer.getUser().setActive(active);
@@ -100,6 +102,12 @@ public class TrainerServiceImpl implements TrainerService {
     @Transactional(readOnly = true)
     public Optional<Trainer> getTrainerByUsername(String username, String password) {
         authenticationService.authenticate(username, password);
+        return trainerDao.findByUsername(username);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Trainer> findByUsername(String username) {
         return trainerDao.findByUsername(username);
     }
 

@@ -30,6 +30,11 @@ public interface TraineeService {
     /** Perfil del propio usuario autenticado (requerimiento 6). */
     Optional<Trainee> getTraineeByUsername(String username, String password);
 
+    /** Busqueda SIN autenticar, para resolver una referencia a OTRO trainee (p. ej. al agendar un
+     *  training) cuyas credenciales el llamador no tiene. El request en su conjunto sigue exigiendo
+     *  autenticacion propia en el metodo que la invoca. */
+    Optional<Trainee> findByUsername(String username);
+
     List<Trainee> getAllTrainees(String username, String password);
 
     /** Reemplaza la lista de trainers del propio trainee por la de los ids indicados

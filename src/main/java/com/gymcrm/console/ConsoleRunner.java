@@ -5,7 +5,7 @@ import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.Training;
 import com.gymcrm.domain.User;
 import com.gymcrm.exception.AuthenticationException;
-import com.gymcrm.exception.ValidationException;
+import com.gymcrm.exception.ConflictException;
 import com.gymcrm.facade.GymFacade;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -76,7 +76,7 @@ public class ConsoleRunner implements CommandLineRunner {
         gymFacade.setTraineeActive(lauraUser, lauraPass, true);
         try {
             gymFacade.setTraineeActive(lauraUser, lauraPass, true);
-        } catch (ValidationException e) {
+        } catch (ConflictException e) {
             log.info("Segundo 'activar' rechazado (no idempotente): {}", e.getMessage());
         }
 
