@@ -11,6 +11,11 @@ import java.util.List;
  */
 public interface TrainingService {
 
+    /**
+     * Agenda un training. {@code username}/{@code password} autentican al que agenda, que ademas
+     * tiene que ser el trainee o el trainer de ese training: cualquier otro usuario, aun
+     * autenticado, recibe {@link com.gymcrm.exception.AccessDeniedException}.
+     */
     Training createTraining(String username, String password, Long traineeId, Long trainerId,
                              String trainingName, String trainingTypeName, LocalDate trainingDate,
                              int trainingDurationMinutes);

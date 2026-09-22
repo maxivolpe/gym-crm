@@ -63,8 +63,11 @@ training_types (id PK, training_type_name UNIQUE)   -- catalogo constante (Nota 
 
 ## Configuracion
 
-`application.properties`: H2 en memoria, `ddl-auto=create-drop`, `show-sql`. El esquema lo deriva
-Hibernate de las `@Entity`; `import.sql` siembra el catalogo `training_types` y datos de ejemplo.
+`application.properties`: H2 en memoria, `ddl-auto=create-drop`. El esquema lo deriva Hibernate de
+las `@Entity`; `import.sql` siembra el catalogo `training_types` y datos de ejemplo. El eco del SQL
+(`show-sql`) estaba encendido en este modulo; desde el modulo REST esta apagado porque imprimia las
+filas de `import.sql` (con los passwords de demo) al arrancar; para verlo:
+`--logging.level.org.hibernate.SQL=DEBUG`.
 
 ## Tests
 

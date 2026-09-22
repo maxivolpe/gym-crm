@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * final. {@code @Import} suma el {@code @Repository} bajo prueba, que no entra en el slice por
  * defecto. Las aserciones son tolerantes a las filas que siembra {@code import.sql}.
  */
-@DataJpaTest
+@DataJpaTest(showSql = false)
 @Import(TraineeDaoImpl.class)
 class TraineeDaoImplTest {
 

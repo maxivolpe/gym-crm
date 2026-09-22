@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * El catalogo lo siembra {@code import.sql} (FITNESS, YOGA, ZUMBA, STRETCHING, RESISTANCE, CARDIO).
  */
-@DataJpaTest
+@DataJpaTest(showSql = false)
 @Import(TrainingTypeDaoImpl.class)
 class TrainingTypeDaoImplTest {
 

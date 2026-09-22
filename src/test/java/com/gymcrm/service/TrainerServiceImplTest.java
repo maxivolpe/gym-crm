@@ -22,7 +22,6 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -138,12 +137,22 @@ class TrainerServiceImplTest {
     }
 
     @Test
-    void findByUsername_noAutenticaYDelegaEnElDao() {
+    void findByUsername_autenticaAlQueLlamaYDevuelveElTrainerObjetivo() {
         Trainer trainer = trainerWith(1L, true);
         when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainer));
 
-        assertEquals(Optional.of(trainer), service.findByUsername("Carlos.Diaz"));
-        verify(authenticationService, never()).authenticate(anyString(), anyString());
+        assertEquals(Optional.of(trainer), service.findByUsername("Ana.Lopez", "pw", "Carlos.Diaz"));
+        verify(authenticationService).authenticate("Ana.Lopez", "pw");
+    }
+
+    @Test
+    void findByUsername_sinAutenticacion_abortaAntesDeConsultarElDao() {
+        when(authenticationService.authenticate("x", "mala"))
+                .thenThrow(new AuthenticationException("Credenciales invalidas"));
+
+        assertThrows(AuthenticationException.class, () -> service.findByUsername("x", "mala", "Carlos.Diaz"));
+
+        verify(trainerDao, never()).findByUsername(any());
     }
 
     @Test

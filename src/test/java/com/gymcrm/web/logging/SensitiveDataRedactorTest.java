@@ -42,8 +42,30 @@ class SensitiveDataRedactorTest {
     }
 
     @Test
-    void redactJson_textoNoJson_seDevuelveSinCambios() {
-        assertEquals("no es json", SensitiveDataRedactor.redactJson("no es json"));
+    void redactJson_textoNoJson_seOmiteEnVezDeLoguearloTalCual() {
+        assertEquals(SensitiveDataRedactor.UNPARSEABLE_BODY, SensitiveDataRedactor.redactJson("no es json"));
+    }
+
+    @Test
+    void redactJson_jsonMalFormadoConUnPassword_faltaCerrado_noLoDevuelve() {
+        String result = SensitiveDataRedactor.redactJson("{\"newPassword\": s3creto}");
+
+        assertFalse(result.contains("s3creto"));
+    }
+
+    @Test
+    void redactQueryString_enmascaraLosParametrosSensiblesYDejaElResto() {
+        String result = SensitiveDataRedactor.redactQueryString(
+                "periodFrom=2026-01-01&password=secreto&trainerName=Ana&NewPassword=otra");
+
+        assertEquals("periodFrom=2026-01-01&password=***&trainerName=Ana&NewPassword=***", result);
+    }
+
+    @Test
+    void redactQueryString_sinParametrosSensibles_quedaIgual_yNullYVacioSePreservan() {
+        assertEquals("trainingType=YOGA", SensitiveDataRedactor.redactQueryString("trainingType=YOGA"));
+        assertEquals(null, SensitiveDataRedactor.redactQueryString(null));
+        assertEquals("", SensitiveDataRedactor.redactQueryString(""));
     }
 
     @Test

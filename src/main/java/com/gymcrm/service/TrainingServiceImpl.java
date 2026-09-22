@@ -8,6 +8,7 @@ import com.gymcrm.domain.Trainee;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.Training;
 import com.gymcrm.domain.TrainingType;
+import com.gymcrm.exception.AccessDeniedException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.util.Validations;
 import org.slf4j.Logger;
@@ -61,6 +62,7 @@ public class TrainingServiceImpl implements TrainingService {
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con id " + traineeId));
         Trainer trainer = trainerDao.findById(trainerId)
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainer con id " + trainerId));
+        requireParticipant(username, trainee, trainer);
         TrainingType trainingType = trainingTypeDao.findByName(trainingTypeName)
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Tipo de entrenamiento desconocido: " + trainingTypeName));
@@ -76,6 +78,21 @@ public class TrainingServiceImpl implements TrainingService {
 
         log.info("Training creado: '{}' entre trainee={} y trainer={}", trainingName, traineeId, trainerId);
         return created;
+    }
+
+    /**
+     * Un training lo agendan las dos personas que participan de el: su trainee o su trainer. Sin
+     * esta regla cualquier usuario autenticado podria cargar trainings entre terceros y el dato
+     * (que despues aparece en los listados de ambos) perderia sentido. Corre despues de
+     * autenticar: quien llama ya es un usuario valido, lo que se verifica aca es que sea parte.
+     */
+    private void requireParticipant(String caller, Trainee trainee, Trainer trainer) {
+        boolean isTrainee = caller.equals(trainee.getUser().getUsername());
+        boolean isTrainer = caller.equals(trainer.getUser().getUsername());
+        if (!isTrainee && !isTrainer) {
+            throw new AccessDeniedException(
+                    "El usuario '" + caller + "' no es el trainee ni el trainer de este training");
+        }
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.gymcrm.domain.Trainee;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.TrainingType;
 import com.gymcrm.domain.User;
+import com.gymcrm.exception.AccessDeniedException;
 import com.gymcrm.service.TraineeService;
 import com.gymcrm.service.TrainerService;
 import com.gymcrm.service.TrainingService;
@@ -56,8 +57,10 @@ class TrainingControllerTest {
 
     @Test
     void addTraining_referenciasValidas_devuelve200YDerivaElTipoDeLaEspecialidadDelTrainer() throws Exception {
-        when(traineeService.findByUsername("Ana.Lopez")).thenReturn(Optional.of(trainee(1L, "Ana.Lopez")));
-        when(trainerService.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainer(2L, "Carlos.Diaz")));
+        when(traineeService.findByUsername("Ana.Lopez", "pw", "Ana.Lopez"))
+                .thenReturn(Optional.of(trainee(1L, "Ana.Lopez")));
+        when(trainerService.findByUsername("Ana.Lopez", "pw", "Carlos.Diaz"))
+                .thenReturn(Optional.of(trainer(2L, "Carlos.Diaz")));
 
         mockMvc.perform(post("/api/trainings")
                         .header("Authorization", basic("Ana.Lopez", "pw"))
@@ -71,8 +74,26 @@ class TrainingControllerTest {
     }
 
     @Test
+    void addTraining_elQueAgendaNoEsNiElTraineeNiElTrainer_devuelve403() throws Exception {
+        when(traineeService.findByUsername("Intruso", "pw", "Ana.Lopez"))
+                .thenReturn(Optional.of(trainee(1L, "Ana.Lopez")));
+        when(trainerService.findByUsername("Intruso", "pw", "Carlos.Diaz"))
+                .thenReturn(Optional.of(trainer(2L, "Carlos.Diaz")));
+        when(trainingService.createTraining("Intruso", "pw", 1L, 2L, "Sesion", "FITNESS",
+                LocalDate.of(2026, 2, 1), 60))
+                .thenThrow(new AccessDeniedException("no es parte del training"));
+
+        mockMvc.perform(post("/api/trainings")
+                        .header("Authorization", basic("Intruso", "pw"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"traineeUsername\":\"Ana.Lopez\",\"trainerUsername\":\"Carlos.Diaz\"," +
+                                "\"trainingName\":\"Sesion\",\"trainingDate\":\"2026-02-01\",\"trainingDuration\":60}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void addTraining_traineeInexistente_devuelve404() throws Exception {
-        when(traineeService.findByUsername("Fantasma")).thenReturn(Optional.empty());
+        when(traineeService.findByUsername("Ana.Lopez", "pw", "Fantasma")).thenReturn(Optional.empty());
 
         mockMvc.perform(post("/api/trainings")
                         .header("Authorization", basic("Ana.Lopez", "pw"))

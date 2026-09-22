@@ -2,6 +2,8 @@ package com.gymcrm.web.security;
 
 import com.gymcrm.exception.AuthenticationException;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.MethodParameter;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
@@ -22,6 +24,7 @@ import java.util.Base64;
  */
 public class BasicAuthArgumentResolver implements HandlerMethodArgumentResolver {
 
+    private static final Logger log = LoggerFactory.getLogger(BasicAuthArgumentResolver.class);
     private static final String BASIC_PREFIX = "Basic ";
 
     @Override
@@ -58,6 +61,8 @@ public class BasicAuthArgumentResolver implements HandlerMethodArgumentResolver 
         if (username.isBlank() || password.isBlank()) {
             throw new AuthenticationException("Username y password de 'Authorization' no pueden estar vacios");
         }
+        // Solo el username: la verificacion real la hace el service, y el password jamas se loguea.
+        log.debug("Credenciales Basic decodificadas para username={}", username);
         return new Credentials(username, password);
     }
 }

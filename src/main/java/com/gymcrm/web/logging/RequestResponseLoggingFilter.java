@@ -48,13 +48,20 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
         } finally {
             log.info("HTTP {} {} | request: {} | response status: {} | response: {}",
                     wrappedRequest.getMethod(),
-                    wrappedRequest.getRequestURI(),
+                    requestTarget(wrappedRequest),
                     redactedBody(wrappedRequest.getContentAsByteArray()),
                     wrappedResponse.getStatus(),
                     redactedBody(wrappedResponse.getContentAsByteArray()));
             // ContentCachingResponseWrapper solo bufferea: sin esto el cliente real recibe un body vacio.
             wrappedResponse.copyBodyToResponse();
         }
+    }
+
+    /** URI + query string (los filtros de los listados viajan ahi), con los params sensibles enmascarados. */
+    private String requestTarget(HttpServletRequest request) {
+        String query = request.getQueryString();
+        return query == null ? request.getRequestURI()
+                : request.getRequestURI() + "?" + SensitiveDataRedactor.redactQueryString(query);
     }
 
     private String redactedBody(byte[] bytes) {

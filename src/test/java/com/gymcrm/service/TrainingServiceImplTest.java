@@ -8,6 +8,8 @@ import com.gymcrm.domain.Trainee;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.Training;
 import com.gymcrm.domain.TrainingType;
+import com.gymcrm.domain.User;
+import com.gymcrm.exception.AccessDeniedException;
 import com.gymcrm.exception.AuthenticationException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
@@ -52,23 +54,60 @@ class TrainingServiceImplTest {
                 authenticationService);
     }
 
+    private Trainee traineeNamed(String username) {
+        return new Trainee(new User("Ana", "Lopez", username, "pw", true), LocalDate.of(2000, 1, 1), "x");
+    }
+
+    private Trainer trainerNamed(String username) {
+        return new Trainer(new User("Carlos", "Diaz", username, "pw", true), new TrainingType("CARDIO"));
+    }
+
     @Test
-    void createTraining_siLasTresReferenciasExisten_creaElTrainingYAsociaElTrainer() {
-        Trainee trainee = new Trainee();
-        Trainer trainer = new Trainer();
+    void createTraining_siQuienAgendaEsElTrainee_creaElTrainingYAsociaElTrainer() {
+        Trainee trainee = traineeNamed("Ana.Lopez");
+        Trainer trainer = trainerNamed("Carlos.Diaz");
         when(traineeDao.findById(1L)).thenReturn(Optional.of(trainee));
         when(trainerDao.findById(2L)).thenReturn(Optional.of(trainer));
         when(trainingTypeDao.findByName("CARDIO")).thenReturn(Optional.of(new TrainingType("CARDIO")));
         when(trainingDao.create(any(Training.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        Training result = service.createTraining("u", "p", 1L, 2L, "Sesion", "CARDIO",
+        Training result = service.createTraining("Ana.Lopez", "p", 1L, 2L, "Sesion", "CARDIO",
                 LocalDate.of(2026, 9, 1), 30);
 
         assertSame(trainee, result.getTrainee());
         assertSame(trainer, result.getTrainer());
         assertEquals("CARDIO", result.getTrainingType().getName());
         assertTrue(trainee.getTrainers().contains(trainer), "el trainer queda asociado al trainee");
-        verify(authenticationService).authenticate("u", "p");
+        verify(authenticationService).authenticate("Ana.Lopez", "p");
+    }
+
+    @Test
+    void createTraining_siQuienAgendaEsElTrainer_tambienPuede() {
+        Trainee trainee = traineeNamed("Ana.Lopez");
+        Trainer trainer = trainerNamed("Carlos.Diaz");
+        when(traineeDao.findById(1L)).thenReturn(Optional.of(trainee));
+        when(trainerDao.findById(2L)).thenReturn(Optional.of(trainer));
+        when(trainingTypeDao.findByName("CARDIO")).thenReturn(Optional.of(new TrainingType("CARDIO")));
+        when(trainingDao.create(any(Training.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        Training result = service.createTraining("Carlos.Diaz", "p", 1L, 2L, "Sesion", "CARDIO",
+                LocalDate.of(2026, 9, 1), 30);
+
+        assertSame(trainer, result.getTrainer());
+        verify(trainingDao).create(any(Training.class));
+    }
+
+    @Test
+    void createTraining_siQuienAgendaNoEsNiElTraineeNiElTrainer_lanzaAccessDeniedYNuncaCreaElTraining() {
+        when(traineeDao.findById(1L)).thenReturn(Optional.of(traineeNamed("Ana.Lopez")));
+        when(trainerDao.findById(2L)).thenReturn(Optional.of(trainerNamed("Carlos.Diaz")));
+
+        assertThrows(AccessDeniedException.class, () ->
+                service.createTraining("Intruso", "p", 1L, 2L, "Sesion", "CARDIO", LocalDate.now(), 30));
+
+        verify(authenticationService).authenticate("Intruso", "p");
+        verify(trainingDao, never()).create(any());
+        verify(trainingTypeDao, never()).findByName(any());
     }
 
     @Test
@@ -102,12 +141,12 @@ class TrainingServiceImplTest {
 
     @Test
     void createTraining_siElTipoNoExiste_lanzaExcepcionYNuncaCreaElTraining() {
-        when(traineeDao.findById(1L)).thenReturn(Optional.of(new Trainee()));
-        when(trainerDao.findById(2L)).thenReturn(Optional.of(new Trainer()));
+        when(traineeDao.findById(1L)).thenReturn(Optional.of(traineeNamed("Ana.Lopez")));
+        when(trainerDao.findById(2L)).thenReturn(Optional.of(trainerNamed("Carlos.Diaz")));
         when(trainingTypeDao.findByName("NOPE")).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class, () ->
-                service.createTraining("u", "p", 1L, 2L, "Sesion", "NOPE", LocalDate.now(), 30));
+                service.createTraining("Ana.Lopez", "p", 1L, 2L, "Sesion", "NOPE", LocalDate.now(), 30));
 
         verify(trainingDao, never()).create(any());
     }

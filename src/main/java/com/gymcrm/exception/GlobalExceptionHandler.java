@@ -101,7 +101,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (statusCode.is5xxServerError()) {
             log.error("Error de Spring MVC sin mapear especificamente", ex);
         } else {
-            log.warn("Request rechazado: {}", ex.getMessage());
+            // Nunca ex.getMessage(): en errores de parseo/binding incluye fragmentos del cuerpo o
+            // "rejected value", y ahi puede viajar un password. El detalle del ProblemDetail es generico.
+            String detail = body instanceof ProblemDetail problemDetail ? problemDetail.getDetail() : null;
+            log.warn("Request rechazado ({}): {} [{}]", statusCode.value(), detail, ex.getClass().getSimpleName());
         }
         return super.handleExceptionInternal(ex, body, headers, statusCode, request);
     }

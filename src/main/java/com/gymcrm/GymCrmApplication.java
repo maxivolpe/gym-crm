@@ -15,7 +15,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  *
  * <p>La logica de demostracion que antes vivia en este {@code main} se movio a
  * {@link com.gymcrm.console.ConsoleRunner}, un bean {@code CommandLineRunner} que Spring ejecuta
- * solo, una vez que el contexto quedo armado.</p>
+ * solo, una vez que el contexto quedo armado. Desde el modulo REST esa demo esta apagada por
+ * defecto y solo corre con {@code --gymcrm.console-demo=true}.</p>
  */
 @SpringBootApplication
 public class GymCrmApplication {

@@ -1,0 +1,229 @@
+# Gym CRM - API REST
+
+API REST del Gym CRM (`com.gymcrm`): alta y gestion de Trainees y Trainers y de sus trainings.
+Continua sobre el modulo de Hibernate (misma app, misma base y mismos services) y agrega la capa
+web: `@RestController`, autenticacion, validacion, manejo de errores, logging por request y
+documentacion Swagger.
+
+- **Stack:** Java 21, Spring Boot 3.4.1 (Web, Data JPA, AOP, Validation), Hibernate + H2 en memoria,
+  springdoc-openapi 2.7.0, JUnit 5 + Mockito + MockMvc, JaCoCo.
+- **Enunciado cubierto:** los 17 endpoints y las 19 notas de `Task_Rest`.
+
+## Como ejecutarla
+
+Requisitos: JDK 21 y Maven 3.6.3 o superior (no hay Maven Wrapper).
+
+```bash
+mvn spring-boot:run
+```
+
+o generando el jar ejecutable:
+
+```bash
+mvn clean package
+java -jar target/gym-crm-1.0-SNAPSHOT.jar
+```
+
+| Que | URL |
+|---|---|
+| API | http://localhost:8080/api |
+| Swagger UI | http://localhost:8080/swagger-ui.html |
+| OpenAPI (JSON) | http://localhost:8080/v3/api-docs |
+
+La base es H2 **en memoria**: se recrea en cada arranque (`create-drop`) y se siembra desde
+`src/main/resources/import.sql`. Son datos de demo:
+
+| Rol | Username | Password | Detalle |
+|---|---|---|---|
+| Trainee | `John.Doe` | `aB3dE9fG1h` | entrena con Mike.Smith |
+| Trainee | `Alice.Wong` | `xT7pQ2mN8s` | entrena con Sara.Connor |
+| Trainee | `Mark.Lopez` | `qW9eR2tY6u` | entrena con Mike.Smith |
+| Trainer | `Mike.Smith` | `kL9wE2rT5y` | especialidad FITNESS |
+| Trainer | `Sara.Connor` | `pO4iU7yH2j` | especialidad YOGA |
+
+Tipos de entrenamiento (catalogo constante, Nota 14): `FITNESS`, `YOGA`, `ZUMBA`, `STRETCHING`,
+`RESISTANCE`, `CARDIO`.
+
+La demo de consola de los modulos anteriores (`ConsoleRunner`) esta **apagada por defecto**; para
+verla: `java -jar target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.console-demo=true`.
+
+## Autenticacion (Nota 3)
+
+| Endpoints | Como se autentica |
+|---|---|
+| Alta: `POST /api/trainees`, `POST /api/trainers` | No requiere. |
+| Login y cambio de password (3 y 4) | Con los datos del request, como pide el PDF: `GET /api/auth/login?username=&password=` y `PUT /api/auth/password` con `{username, oldPassword, newPassword}`. |
+| Todo el resto | Cabecera `Authorization: Basic base64(username:password)` (con curl: `-u username:password`). |
+
+- Credenciales ausentes o invalidas: **401**.
+- Cada usuario opera solo sobre su propio perfil: otro username en el path da **403**.
+- `POST /api/trainings` lo puede agendar el trainee **o** el trainer de ese training; cualquier
+  otro usuario, aun autenticado, recibe **403**.
+- El password del login viaja en la URL porque el PDF lo exige (es un GET): usar HTTPS. La API lo
+  enmascara en sus propios logs.
+
+## Endpoints
+
+| # | Metodo y ruta | Auth | Exito | Errores |
+|---|---|---|---|---|
+| 1 | `POST /api/trainees` | no | 201 + `Location` | 400 |
+| 2 | `POST /api/trainers` | no | 201 + `Location` | 400, 404 (especialidad desconocida) |
+| 3 | `GET /api/auth/login?username&password` | params | 200 | 400, 401 |
+| 4 | `PUT /api/auth/password` | body | 200 | 400, 401 |
+| 5 | `GET /api/trainees/{username}` | Basic | 200 | 401, 403, 404 |
+| 6 | `PUT /api/trainees/{username}` | Basic | 200 | 400, 401, 403, 404 |
+| 7 | `DELETE /api/trainees/{username}` | Basic | 200 | 401, 403, 404 |
+| 8 | `GET /api/trainers/{username}` | Basic | 200 | 401, 403, 404 |
+| 9 | `PUT /api/trainers/{username}` | Basic | 200 | 400, 401, 403, 404 |
+| 10 | `GET /api/trainees/{username}/unassigned-trainers` | Basic | 200 | 401, 403 |
+| 11 | `PUT /api/trainees/{username}/trainers` | Basic | 200 | 400, 401, 403, 404 |
+| 12 | `GET /api/trainees/{username}/trainings?periodFrom&periodTo&trainerName&trainingType` | Basic | 200 | 400, 401, 403 |
+| 13 | `GET /api/trainers/{username}/trainings?periodFrom&periodTo&traineeName` | Basic | 200 | 400, 401, 403 |
+| 14 | `POST /api/trainings` | Basic | 200 | 400, 401, 403, 404 |
+| 15 | `PATCH /api/trainees/{username}/status` | Basic | 200 | 400, 401, 403, 404, 409 |
+| 16 | `PATCH /api/trainers/{username}/status` | Basic | 200 | 400, 401, 403, 404, 409 |
+| 17 | `GET /api/training-types` | Basic | 200 | 401 |
+
+- Campos requeridos/opcionales y nombres de request/response: los del PDF (los esquemas completos
+  estan en Swagger UI). Fechas `yyyy-MM-dd`, duracion numerica (minutos), `isActive` booleano.
+- En 6, 9 y 11 el username del **path** identifica el perfil; un `username` en el body se ignora
+  (el username no se puede cambiar, Nota 7).
+- Las respuestas 200 sin cuerpo son las que el PDF define como "200 OK".
+
+## Ejemplos (curl)
+
+```bash
+# Con un usuario sembrado: perfil propio (Basic)
+curl -u John.Doe:aB3dE9fG1h http://localhost:8080/api/trainees/John.Doe
+# {"firstName":"John","lastName":"Doe","dateOfBirth":"1995-05-10","address":"123 Main St","isActive":true,
+#  "trainersList":[{"trainerUsername":"Mike.Smith","trainerFirstName":"Mike","trainerLastName":"Smith","trainerSpecialization":"FITNESS"}]}
+
+# Alta (sin auth): devuelve el username y el password generados
+curl -X POST http://localhost:8080/api/trainees -H 'Content-Type: application/json' \
+  -d '{"firstName":"Ana","lastName":"Garcia","dateOfBirth":"1999-05-01","address":"Calle 1"}'
+# {"username":"Ana.Garcia","password":"<10 caracteres>"}
+
+# Login (parametros) y cambio de password (body)
+curl -i "http://localhost:8080/api/auth/login?username=Ana.Garcia&password=<password>"
+curl -X PUT http://localhost:8080/api/auth/password -H 'Content-Type: application/json' \
+  -d '{"username":"Ana.Garcia","oldPassword":"<password>","newPassword":"NuevaClave123"}'
+
+# Activar/desactivar: la segunda vez con el mismo valor da 409 (no idempotente)
+curl -u Ana.Garcia:NuevaClave123 -X PATCH http://localhost:8080/api/trainees/Ana.Garcia/status \
+  -H 'Content-Type: application/json' -d '{"isActive":false}'
+```
+
+## Errores
+
+Todos los errores son `application/problem+json` (RFC 9457) e incluyen el `transactionId` de la
+request, para ubicar sus lineas en el log:
+
+```json
+{"type":"about:blank","title":"Conflict","status":409,"detail":"El usuario ya esta inactivo",
+ "instance":"/api/trainees/Ana.Garcia/status","transactionId":"571d2532-676a-48ca-9690-03671fae7a28"}
+```
+
+| Status | Cuando |
+|---|---|
+| 400 | Falta un campo obligatorio, formato invalido (fecha, JSON mal formado, tipo) o validacion de negocio. El body trae `errors` con el detalle por campo. |
+| 401 | Credenciales ausentes, mal formadas o incorrectas. |
+| 403 | El usuario autenticado no puede operar sobre ese perfil / ese training. |
+| 404 | El recurso referenciado no existe (perfil, trainer, trainee, especialidad). |
+| 405 / 415 | Metodo HTTP o `Content-Type` no soportado. |
+| 409 | Activar/desactivar un perfil que ya esta en ese estado. |
+| 500 | Error inesperado: mensaje generico al cliente; el detalle queda solo en el log del servidor. |
+
+## Idempotencia y semantica HTTP
+
+| Metodo | Endpoints | Semantica |
+|---|---|---|
+| GET | 3, 5, 8, 10, 12, 13, 17 | Seguro e idempotente. |
+| PUT | 4, 6, 9, 11 | Idempotente: repetir la misma request deja el mismo estado. En el 4 repetirla devuelve 401 (el password actual ya cambio), pero el estado no cambia. `PUT .../trainers` reemplaza la lista completa; `[]` desasigna a todos. |
+| DELETE | 7 | **Hard delete** con borrado en cascada de los trainings (Nota 10). Un DELETE repetido devuelve **401**: al borrarse la cuenta sus credenciales dejan de valer y ya no autentica. Devolver 404 obligaria a mirar el path antes de autenticar y dejaria averiguar que usernames existen. El estado del servidor no cambia, asi que sigue siendo idempotente. |
+| PATCH | 15, 16 | **No idempotente** por requisito (Nota 9): pedir el estado en el que ya esta devuelve 409. |
+| POST | 1, 2, 14 | No idempotente: cada llamada crea un recurso nuevo. |
+
+## Reglas de negocio
+
+- **Credenciales generadas (Nota 1):** username `firstName.lastName`, con numero de serie si ya
+  existe (`John.Smith`, `John.Smith1`); password aleatorio de 10 caracteres alfanumericos.
+- **Trainee y trainer a la vez (Nota 2):** no se puede. Cada alta crea su propia cuenta y el
+  namespace de usernames es compartido: el mismo nombre dado de alta como trainee y como trainer
+  da dos cuentas distintas (`Sam.Roe`, `Sam.Roe1`) que no pueden operar sobre el rol del otro.
+- **Add Training:** el tipo se toma de la especialidad del trainer, y el trainer queda asociado al
+  trainee. Solo lo agendan el trainee o el trainer del training.
+- **Update Trainer:** la especialidad es de solo lectura; lo que se envie se ignora.
+- **Trainers no asignados (10):** solo trainers activos que el trainee todavia no tiene.
+- **Activar/desactivar:** la regla vive en `User.changeActiveStatus`, compartida por Trainee y Trainer.
+
+## Logging (Nota 17)
+
+1. **Nivel transaccion:** `TransactionIdFilter` genera un `transactionId` (UUID) por request y lo
+   pone en el MDC de SLF4J. El patron de logback lo imprime en **todas** las lineas
+   (`[txId=...]`), incluidas las del `LoggingAspect` de los services. Tambien se devuelve en la
+   cabecera `X-Transaction-Id` y en el body de los errores.
+2. **Nivel llamada:** `RequestResponseLoggingFilter` escribe una linea INFO por request con
+   endpoint (y query string), request, status y respuesta:
+
+   ```
+   INFO  RequestResponseLoggingFilter [txId=8a079eb3-...] - HTTP PUT /api/auth/password | request: {"username":"Ana.Garcia","oldPassword":"***","newPassword":"***"} | response status: 200 | response:
+   INFO  RequestResponseLoggingFilter [txId=a3b32b85-...] - HTTP GET /api/auth/login?username=Ana.Garcia&password=*** | request:  | response status: 200 | response:
+   ```
+
+Niveles: `DEBUG` detalle interno de los services, `INFO` una linea por request y eventos de negocio,
+`WARN` requests rechazados y autenticaciones fallidas, `ERROR` errores inesperados (500) con stack
+trace.
+
+El eco SQL de Hibernate (`spring.jpa.show-sql`) esta **apagado**: encendido imprime las filas de
+`import.sql` al arrancar (con los passwords de demo) y una linea por consulta de cada request. Para
+depurar el SQL: `java -jar target/gym-crm-1.0-SNAPSHOT.jar --logging.level.org.hibernate.SQL=DEBUG`
+(cada sentencia sale con su `txId`).
+
+**Sin datos sensibles:** `password`, `oldPassword` y `newPassword` se enmascaran (`***`) en JSON y
+en el query string; un cuerpo que no es JSON valido no se loguea; las cabeceras (incluida
+`Authorization`) nunca se loguean; el `toString()` de `User`, `Credentials` y `ChangePasswordRequest`
+oculta el password; los mensajes de error de parseo no se vuelcan al log.
+
+## Documentacion Swagger (Nota 19)
+
+El enunciado pide anotaciones "Swagger 2". Swagger 2 (Springfox) no funciona con Spring Boot 3
+(migracion `javax` a `jakarta` y `AntPathMatcher` eliminado en Spring 6), asi que se documenta con
+**springdoc-openapi** y las anotaciones `io.swagger.v3.oas.annotations` (`@Tag`, `@Operation`,
+`@ApiResponses`, `@Parameter`, `@Schema`). Cada endpoint declara solo los codigos que realmente
+puede devolver; los protegidos con Basic se marcan con candado y el boton *Authorize* de Swagger UI.
+
+## Tests y cobertura
+
+```bash
+mvn test
+```
+
+- **258 tests:** unitarios (Mockito), de slice de controllers (`@WebMvcTest` + `MockMvc`) y de
+  integracion sobre el contexto real (`RestApiIntegrationTest`, `GymCrmIntegrationTest`,
+  `ConsoleRunnerTest`).
+- `RestApiIntegrationTest` recorre la API completa sin mocks: los 17 endpoints y las notas del PDF
+  (cascade delete, autenticacion antes de resolver referencias, ausencia de passwords en los logs,
+  Swagger con los 17 endpoints y sus codigos). Cada clase de integracion usa su propia base H2.
+- **Cobertura JaCoCo:** 97,8% de lineas (el build exige un minimo de 80%). Reporte en
+  `target/site/jacoco/index.html` despues de `mvn test`.
+- Los tests son independientes: la suite pasa con orden aleatorio de metodos y de clases.
+
+## Estructura
+
+```
+src/main/java/com/gymcrm
+  controller/    RestControllers: Auth, Trainee, Trainer, Training, TrainingType
+  dto/           requests/responses como records con Bean Validation
+  mapper/        entidad -> DTO
+  service/       logica de negocio (autentican primero; @Transactional)
+  dao/           acceso a datos con EntityManager (JPQL parametrizado)
+  domain/        entidades JPA
+  exception/     excepciones de negocio y GlobalExceptionHandler (ProblemDetail)
+  web/security/  BasicAuthArgumentResolver (@AuthPrincipal), SelfAccessGuard
+  web/logging/   TransactionIdFilter, RequestResponseLoggingFilter, SensitiveDataRedactor
+  config/        OpenApiConfig, WebMvcConfig
+  aspect/        LoggingAspect (modulo AOP)
+  facade/, console/  demo de consola (opt-in)
+```
+
+Ver tambien [docs/HIBERNATE.md](docs/HIBERNATE.md) para el esquema y la capa de persistencia.

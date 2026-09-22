@@ -9,9 +9,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
-
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -28,14 +26,9 @@ class AuthControllerTest {
     @MockBean
     private AuthenticationService authenticationService;
 
-    private String basic(String username, String password) {
-        String raw = username + ":" + password;
-        return "Basic " + Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
-    }
-
     @Test
     void login_credencialesValidas_devuelve200() throws Exception {
-        mockMvc.perform(get("/api/auth/login").header("Authorization", basic("Ana.Lopez", "pw")))
+        mockMvc.perform(get("/api/auth/login").param("username", "Ana.Lopez").param("password", "pw"))
                 .andExpect(status().isOk());
 
         verify(authenticationService).authenticate("Ana.Lopez", "pw");
@@ -46,35 +39,68 @@ class AuthControllerTest {
         doThrow(new AuthenticationException("Credenciales invalidas"))
                 .when(authenticationService).authenticate("Ana.Lopez", "mala");
 
-        mockMvc.perform(get("/api/auth/login").header("Authorization", basic("Ana.Lopez", "mala")))
+        mockMvc.perform(get("/api/auth/login").param("username", "Ana.Lopez").param("password", "mala"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void login_sinCabeceraAuthorization_devuelve401YNoLlamaAlService() throws Exception {
+    void login_sinParametros_devuelve400YNoLlamaAlService() throws Exception {
         mockMvc.perform(get("/api/auth/login"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isBadRequest());
 
-        verify(authenticationService, never()).authenticate(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        verify(authenticationService, never()).authenticate(anyString(), anyString());
     }
 
     @Test
-    void changePassword_credencialesValidas_devuelve200() throws Exception {
+    void login_sinPassword_devuelve400() throws Exception {
+        mockMvc.perform(get("/api/auth/login").param("username", "Ana.Lopez"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void changePassword_datosValidos_devuelve200_sinNecesitarCabeceraAuthorization() throws Exception {
         mockMvc.perform(put("/api/auth/password")
-                        .header("Authorization", basic("Ana.Lopez", "old"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"newPassword\":\"nueva123\"}"))
+                        .content("{\"username\":\"Ana.Lopez\",\"oldPassword\":\"old\",\"newPassword\":\"nueva123\"}"))
                 .andExpect(status().isOk());
 
         verify(authenticationService).changePassword("Ana.Lopez", "old", "nueva123");
     }
 
     @Test
+    void changePassword_passwordActualIncorrecta_devuelve401() throws Exception {
+        doThrow(new AuthenticationException("Credenciales invalidas"))
+                .when(authenticationService).changePassword("Ana.Lopez", "mala", "nueva123");
+
+        mockMvc.perform(put("/api/auth/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"Ana.Lopez\",\"oldPassword\":\"mala\",\"newPassword\":\"nueva123\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void changePassword_faltaOldPassword_devuelve400() throws Exception {
+        mockMvc.perform(put("/api/auth/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"Ana.Lopez\",\"newPassword\":\"nueva123\"}"))
+                .andExpect(status().isBadRequest());
+
+        verify(authenticationService, never()).changePassword(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void changePassword_faltaUsername_devuelve400() throws Exception {
+        mockMvc.perform(put("/api/auth/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"oldPassword\":\"old\",\"newPassword\":\"nueva123\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void changePassword_newPasswordEnBlanco_devuelve400() throws Exception {
         mockMvc.perform(put("/api/auth/password")
-                        .header("Authorization", basic("Ana.Lopez", "old"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"newPassword\":\"\"}"))
+                        .content("{\"username\":\"Ana.Lopez\",\"oldPassword\":\"old\",\"newPassword\":\"\"}"))
                 .andExpect(status().isBadRequest());
     }
 }

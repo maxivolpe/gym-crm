@@ -1,5 +1,6 @@
 package com.gymcrm.domain;
 
+import com.gymcrm.exception.ConflictException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -98,6 +99,20 @@ public class User {
     }
 
     public void setActive(boolean active) {
+        this.active = active;
+    }
+
+    /**
+     * Activa o desactiva la cuenta. NO idempotente (Nota 9): pedir el estado en el que ya esta es
+     * un conflicto, no un no-op. Vive aca, y no repetido en TraineeService y TrainerService,
+     * porque activar/desactivar es una operacion sobre el USUARIO, sea trainee o trainer.
+     *
+     * @throws ConflictException si la cuenta ya esta en el estado pedido (HTTP 409).
+     */
+    public void changeActiveStatus(boolean active) {
+        if (this.active == active) {
+            throw new ConflictException("El usuario ya esta " + (active ? "activo" : "inactivo"));
+        }
         this.active = active;
     }
 

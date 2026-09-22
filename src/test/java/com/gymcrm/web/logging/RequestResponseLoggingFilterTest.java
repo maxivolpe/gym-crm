@@ -72,6 +72,32 @@ class RequestResponseLoggingFilterTest {
     }
 
     @Test
+    void doFilterInternal_logueaElQueryStringPeroEnmascaraLosParametrosSensibles() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/trainees/Ana.Lopez/trainings");
+        request.setQueryString("trainingType=YOGA&password=secreto");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilterInternal(request, response, (req, res) -> { });
+
+        String logged = appender.list.get(0).getFormattedMessage();
+        assertTrue(logged.contains("trainingType=YOGA"));
+        assertTrue(logged.contains("password=***"));
+        assertFalse(logged.contains("secreto"));
+    }
+
+    @Test
+    void doFilterInternal_conUnBodyMalFormado_noLoLoguea() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/api/auth/password");
+        request.setContent("{\"newPassword\": abc123}".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = (req, res) -> req.getInputStream().readAllBytes();
+
+        filter.doFilterInternal(request, response, chain);
+
+        assertFalse(appender.list.get(0).getFormattedMessage().contains("abc123"));
+    }
+
+    @Test
     void shouldNotFilter_rutasDeSwaggerYOpenApiQuedanExcluidas() {
         assertTrue(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/swagger-ui/index.html")));
         assertTrue(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/v3/api-docs")));

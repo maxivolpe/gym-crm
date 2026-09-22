@@ -21,6 +21,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 
+import static org.hamcrest.Matchers.endsWith;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
@@ -29,6 +30,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -72,6 +74,7 @@ class TraineeControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"firstName\":\"Ana\",\"lastName\":\"Lopez\",\"dateOfBirth\":\"2000-01-01\",\"address\":\"Calle Falsa 123\"}"))
                 .andExpect(status().isCreated())
+                .andExpect(header().string("Location", endsWith("/api/trainees/Ana.Lopez")))
                 .andExpect(jsonPath("$.username").value("Ana.Lopez"))
                 .andExpect(jsonPath("$.password").value("pw"));
     }
@@ -151,7 +154,7 @@ class TraineeControllerTest {
 
     @Test
     void updateTrainerList_trainerReferenciadoNoExiste_devuelve404() throws Exception {
-        when(trainerService.findByUsername("Fantasma")).thenReturn(Optional.empty());
+        when(trainerService.findByUsername("Ana.Lopez", "pw", "Fantasma")).thenReturn(Optional.empty());
 
         mockMvc.perform(put("/api/trainees/Ana.Lopez/trainers")
                         .header("Authorization", basic("Ana.Lopez", "pw"))
@@ -162,7 +165,8 @@ class TraineeControllerTest {
 
     @Test
     void updateTrainerList_datosValidos_devuelve200() throws Exception {
-        when(trainerService.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainer(2L, "Carlos.Diaz")));
+        when(trainerService.findByUsername("Ana.Lopez", "pw", "Carlos.Diaz"))
+                .thenReturn(Optional.of(trainer(2L, "Carlos.Diaz")));
         when(traineeService.updateTraineeTrainers(org.mockito.ArgumentMatchers.eq("Ana.Lopez"),
                 org.mockito.ArgumentMatchers.eq("pw"), anyList()))
                 .thenReturn(List.of(trainer(2L, "Carlos.Diaz")));
@@ -176,11 +180,23 @@ class TraineeControllerTest {
     }
 
     @Test
-    void updateTrainerList_listaVacia_devuelve400() throws Exception {
+    void updateTrainerList_listaVacia_esValida_desasignaATodos() throws Exception {
+        when(traineeService.updateTraineeTrainers("Ana.Lopez", "pw", List.of())).thenReturn(List.of());
+
         mockMvc.perform(put("/api/trainees/Ana.Lopez/trainers")
                         .header("Authorization", basic("Ana.Lopez", "pw"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"trainersList\":[]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void updateTrainerList_sinElCampoObligatorio_devuelve400() throws Exception {
+        mockMvc.perform(put("/api/trainees/Ana.Lopez/trainers")
+                        .header("Authorization", basic("Ana.Lopez", "pw"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isBadRequest());
     }
 

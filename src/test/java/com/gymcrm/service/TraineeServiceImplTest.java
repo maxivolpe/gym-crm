@@ -161,12 +161,22 @@ class TraineeServiceImplTest {
     }
 
     @Test
-    void findByUsername_noAutenticaYDelegaEnElDao() {
+    void findByUsername_autenticaAlQueLlamaYDevuelveElTraineeObjetivo() {
         Trainee trainee = traineeWith(1L, true);
         when(traineeDao.findByUsername("Ana.Lopez")).thenReturn(Optional.of(trainee));
 
-        assertEquals(Optional.of(trainee), service.findByUsername("Ana.Lopez"));
-        verify(authenticationService, never()).authenticate(anyString(), anyString());
+        assertEquals(Optional.of(trainee), service.findByUsername("Carlos.Diaz", "pw", "Ana.Lopez"));
+        verify(authenticationService).authenticate("Carlos.Diaz", "pw");
+    }
+
+    @Test
+    void findByUsername_sinAutenticacion_abortaAntesDeConsultarElDao() {
+        when(authenticationService.authenticate("x", "mala"))
+                .thenThrow(new AuthenticationException("Credenciales invalidas"));
+
+        assertThrows(AuthenticationException.class, () -> service.findByUsername("x", "mala", "Ana.Lopez"));
+
+        verify(traineeDao, never()).findByUsername(any());
     }
 
     @Test

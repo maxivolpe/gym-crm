@@ -10,6 +10,7 @@ import com.gymcrm.facade.GymFacade;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -22,8 +23,13 @@ import java.util.List;
  * <p>Proposito: DISPARAR los metodos de servicio anotados con las marker annotations de AOP para
  * ver en consola la salida de {@code LoggingAspect}, y ejercitar el camino completo hasta Hibernate
  * (persist / merge / query sobre H2) pasando por el gate de autenticacion de la Nota 2.</p>
+ *
+ * <p>Desde el modulo REST esta demo es OPT-IN ({@code gymcrm.console-demo=true}) y viene apagada:
+ * siembra datos extra en la base y muestra por consola las credenciales que genera, algo que una
+ * API no deberia hacer en cada arranque.</p>
  */
 @Component
+@ConditionalOnProperty(name = "gymcrm.console-demo", havingValue = "true")
 public class ConsoleRunner implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ConsoleRunner.class);
