@@ -122,9 +122,10 @@ class RestApiIntegrationTest {
                 .andExpect(status().isOk());
     }
 
-    /** Login como lo pide el PDF: username y password como parametros del GET (en el query string real). */
+    /** Login: username y password en el body de un POST, nunca en la URL (fix pedido por el mentor). */
     private ResultActions login(String username, String password) throws Exception {
-        return mockMvc.perform(get("/api/auth/login?username={u}&password={p}", username, password));
+        return mockMvc.perform(post("/api/auth/login").contentType(JSON)
+                .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"));
     }
 
     private String changePasswordBody(String username, String oldPassword, String newPassword) {
@@ -211,9 +212,13 @@ class RestApiIntegrationTest {
 
     @Test
     void loginYChangeLogin_exigenSusCamposObligatorios_Nota4() throws Exception {
-        mockMvc.perform(get("/api/auth/login")).andExpect(status().isBadRequest());
-        mockMvc.perform(get("/api/auth/login?username=Ana.Lopez")).andExpect(status().isBadRequest());
-        mockMvc.perform(get("/api/auth/login?username=Ana.Lopez&password=")).andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/login").contentType(JSON).content("{}")).andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/login").contentType(JSON)
+                        .content("{\"username\":\"Ana.Lopez\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/login").contentType(JSON)
+                        .content("{\"username\":\"Ana.Lopez\",\"password\":\"\"}"))
+                .andExpect(status().isBadRequest());
 
         mockMvc.perform(put("/api/auth/password").contentType(JSON)
                         .content("{\"username\":\"Ana.Lopez\",\"newPassword\":\"Nueva12345\"}"))
@@ -511,7 +516,7 @@ class RestApiIntegrationTest {
         mockMvc.perform(get("/api/trainees/" + a.username() + "/trainings").header(AUTH, a.basic())
                         .param("periodFrom", "no-es-fecha"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(post("/api/auth/login")).andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(get("/api/auth/login")).andExpect(status().isMethodNotAllowed());
         mockMvc.perform(get("/api/no-existe")).andExpect(status().isNotFound());
         mockMvc.perform(post("/api/trainees").contentType(MediaType.TEXT_PLAIN).content("x"))
                 .andExpect(status().isUnsupportedMediaType());
@@ -594,11 +599,13 @@ class RestApiIntegrationTest {
         assertFalse(docs.contains("\"Credentials\""));
         assertTrue(docs.contains("\"basicAuth\""));
 
-        // Login: username y password son parametros de la API (como el PDF), no una cabecera
-        List<String> loginParams = JsonPath.read(docs, "$.paths['/api/auth/login'].get.parameters[*].name");
-        assertEquals(Set.of("username", "password"), Set.copyOf(loginParams));
-        Map<String, Object> loginOperation = JsonPath.read(docs, "$.paths['/api/auth/login'].get");
+        // Login: username y password van en el body de un POST (fix pedido por el mentor), nunca
+        // como query params ni en una cabecera.
+        Map<String, Object> loginOperation = JsonPath.read(docs, "$.paths['/api/auth/login'].post");
+        assertFalse(loginOperation.containsKey("parameters"), "login no deberia tener query params");
         assertFalse(loginOperation.containsKey("security"), "login no usa la cabecera Authorization");
+        Map<String, Object> loginRequestFields = JsonPath.read(docs, "$.components.schemas.LoginRequest.properties");
+        assertEquals(Set.of("username", "password"), loginRequestFields.keySet());
         Map<String, Object> addTraining = JsonPath.read(docs, "$.paths['/api/trainings'].post.responses");
         assertTrue(addTraining.containsKey("403"), "Add Training documenta el 403 de la regla trainee/trainer");
     }

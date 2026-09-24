@@ -52,15 +52,18 @@ verla: `java -jar target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.console-demo=true`.
 | Endpoints | Como se autentica |
 |---|---|
 | Alta: `POST /api/trainees`, `POST /api/trainers` | No requiere. |
-| Login y cambio de password (3 y 4) | Con los datos del request, como pide el PDF: `GET /api/auth/login?username=&password=` y `PUT /api/auth/password` con `{username, oldPassword, newPassword}`. |
+| Login y cambio de password (3 y 4) | Con los datos del request, en el **body**: `POST /api/auth/login` con `{username, password}` y `PUT /api/auth/password` con `{username, oldPassword, newPassword}`. |
 | Todo el resto | Cabecera `Authorization: Basic base64(username:password)` (con curl: `-u username:password`). |
 
 - Credenciales ausentes o invalidas: **401**.
 - Cada usuario opera solo sobre su propio perfil: otro username en el path da **403**.
 - `POST /api/trainings` lo puede agendar el trainee **o** el trainer de ese training; cualquier
   otro usuario, aun autenticado, recibe **403**.
-- El password del login viaja en la URL porque el PDF lo exige (es un GET): usar HTTPS. La API lo
-  enmascara en sus propios logs.
+- El enunciado original describia el login como `GET` con username/password como query params; se
+  cambio a `POST` con el body tras el review del mentor: los query params quedan en access logs,
+  proxies y el historial del navegador, algo que HTTPS no evita (protege el viaje de la request, no
+  lo que tu propia infraestructura registra). HTTPS sigue siendo obligatorio igual: la diferencia es
+  que el password ya no forma parte de la URL.
 
 ## Endpoints
 
@@ -68,7 +71,7 @@ verla: `java -jar target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.console-demo=true`.
 |---|---|---|---|---|
 | 1 | `POST /api/trainees` | no | 201 + `Location` | 400 |
 | 2 | `POST /api/trainers` | no | 201 + `Location` | 400, 404 (especialidad desconocida) |
-| 3 | `GET /api/auth/login?username&password` | params | 200 | 400, 401 |
+| 3 | `POST /api/auth/login` | body | 200 | 400, 401 |
 | 4 | `PUT /api/auth/password` | body | 200 | 400, 401 |
 | 5 | `GET /api/trainees/{username}` | Basic | 200 | 401, 403, 404 |
 | 6 | `PUT /api/trainees/{username}` | Basic | 200 | 400, 401, 403, 404 |
@@ -103,8 +106,9 @@ curl -X POST http://localhost:8080/api/trainees -H 'Content-Type: application/js
   -d '{"firstName":"Ana","lastName":"Garcia","dateOfBirth":"1999-05-01","address":"Calle 1"}'
 # {"username":"Ana.Garcia","password":"<10 caracteres>"}
 
-# Login (parametros) y cambio de password (body)
-curl -i "http://localhost:8080/api/auth/login?username=Ana.Garcia&password=<password>"
+# Login y cambio de password: credenciales siempre en el body, nunca en la URL
+curl -X POST http://localhost:8080/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"username":"Ana.Garcia","password":"<password>"}'
 curl -X PUT http://localhost:8080/api/auth/password -H 'Content-Type: application/json' \
   -d '{"username":"Ana.Garcia","oldPassword":"<password>","newPassword":"NuevaClave123"}'
 
@@ -137,11 +141,11 @@ request, para ubicar sus lineas en el log:
 
 | Metodo | Endpoints | Semantica |
 |---|---|---|
-| GET | 3, 5, 8, 10, 12, 13, 17 | Seguro e idempotente. |
+| GET | 5, 8, 10, 12, 13, 17 | Seguro e idempotente. |
 | PUT | 4, 6, 9, 11 | Idempotente: repetir la misma request deja el mismo estado. En el 4 repetirla devuelve 401 (el password actual ya cambio), pero el estado no cambia. `PUT .../trainers` reemplaza la lista completa; `[]` desasigna a todos. |
 | DELETE | 7 | **Hard delete** con borrado en cascada de los trainings (Nota 10). Un DELETE repetido devuelve **401**: al borrarse la cuenta sus credenciales dejan de valer y ya no autentica. Devolver 404 obligaria a mirar el path antes de autenticar y dejaria averiguar que usernames existen. El estado del servidor no cambia, asi que sigue siendo idempotente. |
 | PATCH | 15, 16 | **No idempotente** por requisito (Nota 9): pedir el estado en el que ya esta devuelve 409. |
-| POST | 1, 2, 14 | No idempotente: cada llamada crea un recurso nuevo. |
+| POST | 1, 2, 3, 14 | No idempotente: crea un recurso (1, 2, 14) o valida una credencial (3, sin efecto sobre el estado pero no es un metodo seguro/idempotente por definicion). |
 
 ## Reglas de negocio
 
@@ -167,7 +171,7 @@ request, para ubicar sus lineas en el log:
 
    ```
    INFO  RequestResponseLoggingFilter [txId=8a079eb3-...] - HTTP PUT /api/auth/password | request: {"username":"Ana.Garcia","oldPassword":"***","newPassword":"***"} | response status: 200 | response:
-   INFO  RequestResponseLoggingFilter [txId=a3b32b85-...] - HTTP GET /api/auth/login?username=Ana.Garcia&password=*** | request:  | response status: 200 | response:
+   INFO  RequestResponseLoggingFilter [txId=a3b32b85-...] - HTTP POST /api/auth/login | request: {"username":"Ana.Garcia","password":"***"} | response status: 200 | response:
    ```
 
 Niveles: `DEBUG` detalle interno de los services, `INFO` una linea por request y eventos de negocio,
@@ -180,9 +184,10 @@ depurar el SQL: `java -jar target/gym-crm-1.0-SNAPSHOT.jar --logging.level.org.h
 (cada sentencia sale con su `txId`).
 
 **Sin datos sensibles:** `password`, `oldPassword` y `newPassword` se enmascaran (`***`) en JSON y
-en el query string; un cuerpo que no es JSON valido no se loguea; las cabeceras (incluida
-`Authorization`) nunca se loguean; el `toString()` de `User`, `Credentials` y `ChangePasswordRequest`
-oculta el password; los mensajes de error de parseo no se vuelcan al log.
+en el query string (defensa extra: ningun endpoint pone hoy un password ahi, justamente por esto);
+un cuerpo que no es JSON valido no se loguea; las cabeceras (incluida `Authorization`) nunca se
+loguean; el `toString()` de `User`, `Credentials`, `LoginRequest` y `ChangePasswordRequest` oculta
+el password; los mensajes de error de parseo no se vuelcan al log.
 
 ## Documentacion Swagger (Nota 19)
 

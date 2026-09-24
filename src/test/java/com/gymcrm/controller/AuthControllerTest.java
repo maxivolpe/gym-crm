@@ -13,7 +13,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -28,7 +28,9 @@ class AuthControllerTest {
 
     @Test
     void login_credencialesValidas_devuelve200() throws Exception {
-        mockMvc.perform(get("/api/auth/login").param("username", "Ana.Lopez").param("password", "pw"))
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"Ana.Lopez\",\"password\":\"pw\"}"))
                 .andExpect(status().isOk());
 
         verify(authenticationService).authenticate("Ana.Lopez", "pw");
@@ -39,13 +41,15 @@ class AuthControllerTest {
         doThrow(new AuthenticationException("Credenciales invalidas"))
                 .when(authenticationService).authenticate("Ana.Lopez", "mala");
 
-        mockMvc.perform(get("/api/auth/login").param("username", "Ana.Lopez").param("password", "mala"))
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"Ana.Lopez\",\"password\":\"mala\"}"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void login_sinParametros_devuelve400YNoLlamaAlService() throws Exception {
-        mockMvc.perform(get("/api/auth/login"))
+    void login_sinBody_devuelve400YNoLlamaAlService() throws Exception {
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isBadRequest());
 
         verify(authenticationService, never()).authenticate(anyString(), anyString());
@@ -53,7 +57,9 @@ class AuthControllerTest {
 
     @Test
     void login_sinPassword_devuelve400() throws Exception {
-        mockMvc.perform(get("/api/auth/login").param("username", "Ana.Lopez"))
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"Ana.Lopez\"}"))
                 .andExpect(status().isBadRequest());
     }
 
