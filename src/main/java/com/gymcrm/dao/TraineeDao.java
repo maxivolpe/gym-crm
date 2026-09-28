@@ -26,4 +26,7 @@ public interface TraineeDao {
     List<Trainee> findAll();
 
     boolean usernameExists(String username);
+
+    /** Cantidad de trainees con el usuario activo (gauge {@code gymcrm.users.active}). */
+    long countActive();
 }

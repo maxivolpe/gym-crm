@@ -10,12 +10,10 @@
     </appender>
 
     <!--
-        Nivel DEBUG solo para nuestro propio codigo (com.gymcrm): asi vemos el detalle interno
-        (ej. "TraineeDao inicializado con N registros") sin ensuciar la salida con el ruido de
-        las librerias de Spring, que se quedan en el nivel INFO del root.
+        El nivel de nuestro propio codigo (com.gymcrm) depende del entorno y por eso no se fija
+        aca: lo define logging.level.com.gymcrm en cada application-{perfil}.properties (DEBUG en
+        local/dev, INFO en stg/prod). Las librerias se quedan en el nivel INFO del root.
     -->
-    <logger name="com.gymcrm" level="DEBUG"/>
-
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
     </root>

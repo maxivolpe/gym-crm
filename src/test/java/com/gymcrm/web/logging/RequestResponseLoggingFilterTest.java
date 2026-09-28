@@ -103,4 +103,11 @@ class RequestResponseLoggingFilterTest {
         assertTrue(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/v3/api-docs")));
         assertFalse(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/api/trainees/Ana.Lopez")));
     }
+
+    @Test
+    void shouldNotFilter_rutasDeActuatorQuedanExcluidas() {
+        // Los scrapes de Prometheus y los chequeos de health no deben inundar el log de la API.
+        assertTrue(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/actuator/prometheus")));
+        assertTrue(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/actuator/health")));
+    }
 }

@@ -1,8 +1,10 @@
 package com.gymcrm.controller;
 
+import com.gymcrm.actuator.metrics.MetricNames;
 import com.gymcrm.dto.auth.ChangePasswordRequest;
 import com.gymcrm.dto.auth.LoginRequest;
 import com.gymcrm.service.AuthenticationService;
+import io.micrometer.core.annotation.Counted;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -44,6 +46,9 @@ public class AuthController {
             @ApiResponse(responseCode = "400", description = ApiDescriptions.BAD_REQUEST),
             @ApiResponse(responseCode = "401", description = "Username o password incorrectos")
     })
+    // Cuenta solo intentos reales: si el body no pasa @Valid, Spring MVC corta antes de invocar el
+    // metodo y el aspecto no se ejecuta. result=failure cuando authenticate() lanza (401).
+    @Counted(value = MetricNames.LOGINS, description = MetricNames.LOGINS_DESCRIPTION)
     public ResponseEntity<Void> login(@RequestBody @Valid LoginRequest request) {
         authenticationService.authenticate(request.username(), request.password());
         return ResponseEntity.ok().build();

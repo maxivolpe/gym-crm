@@ -1,5 +1,6 @@
 package com.gymcrm.service;
 
+import com.gymcrm.actuator.metrics.MetricNames;
 import com.gymcrm.dao.TraineeDao;
 import com.gymcrm.dao.TrainerDao;
 import com.gymcrm.dao.TrainingDao;
@@ -11,6 +12,7 @@ import com.gymcrm.domain.TrainingType;
 import com.gymcrm.exception.AccessDeniedException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.util.Validations;
+import io.micrometer.core.annotation.Timed;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -47,6 +49,7 @@ public class TrainingServiceImpl implements TrainingService {
     }
 
     @Override
+    @Timed(value = MetricNames.TRAINING_CREATION, description = MetricNames.TRAINING_CREATION_DESCRIPTION)
     public Training createTraining(String username, String password, Long traineeId, Long trainerId,
                                     String trainingName, String trainingTypeName, LocalDate trainingDate,
                                     int trainingDurationMinutes) {

@@ -19,9 +19,9 @@
     <version>1.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
-    <name>Gym CRM - Spring AOP</name>
-    <description>Gym CRM sobre Spring Boot con aspectos de logging (argumentos, valor de retorno y
-        tiempo de ejecucion) via Spring AOP.</description>
+    <name>Gym CRM - Spring Boot</name>
+    <description>Gym CRM sobre Spring Boot: API REST, persistencia JPA, aspectos de logging via
+        Spring AOP, Actuator (health indicators y metricas Prometheus) y perfiles por entorno.</description>
 
     <properties>
         <java.version>21</java.version>
@@ -109,14 +109,50 @@
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>2.7.0</version>
         </dependency>
+
+        <!-- LA dependencia de este modulo (Task_Spring_Boot, punto 2): Actuator expone /actuator/health
+             (con los health indicators propios de com.gymcrm.actuator.health), /actuator/info y
+             /actuator/metrics, y trae Micrometer, la fachada de metricas sobre la que se registran
+             las metricas propias (@Counted/@Timed y el MeterBinder de usuarios activos). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- Punto 2.b: registro de Micrometer que publica las metricas en el formato de texto de
+             Prometheus en /actuator/prometheus (el endpoint que scrapea monitoring/prometheus.yml).
+             Sin este jar Actuator solo tiene el registro en memoria y el endpoint no existe.
+             Version gestionada por el BOM de Boot. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Punto 3 / Nota 2: dev, stg y prod usan PostgreSQL (local sigue en H2 en memoria). Scope
+             runtime: el codigo habla JPA, solo hace falta el driver al ejecutar. Version del BOM. -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
     </dependencies>
 
     <build>
         <plugins>
-            <!-- Empaqueta un jar ejecutable y habilita `mvn spring-boot:run` para la demo. -->
+            <!-- Empaqueta un jar ejecutable y habilita `mvn spring-boot:run` para la demo.
+                 build-info genera META-INF/build-info.properties: /actuator/info muestra con eso el
+                 artefacto, la version y la hora del build que esta corriendo. -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>build-info</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
 
             <!-- JaCoCo: se mantiene del proyecto original. Version pineada (el parent de Boot 3.4.1

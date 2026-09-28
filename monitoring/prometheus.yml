@@ -1,0 +1,17 @@
+# Configuracion minima de Prometheus para scrapear la app (Task_Spring_Boot, punto 2.b).
+#
+# Uso: con la app corriendo en localhost:8080,
+#   prometheus --config.file=monitoring/prometheus.yml
+# y en http://localhost:9090 consultar, por ejemplo:
+#   gymcrm_users_active                      usuarios activos por rol (gauge)
+#   gymcrm_registrations_total               altas de trainee/trainer
+#   gymcrm_logins_total                      logins por resultado (success / failure)
+#   gymcrm_trainings_creation_seconds_count  altas de training (y _sum / _max: duracion)
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: gym-crm
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['localhost:8080']

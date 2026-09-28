@@ -86,4 +86,10 @@ public class TraineeDaoImpl implements TraineeDao {
                 .getSingleResult();
         return count != null && count > 0;
     }
+
+    @Override
+    public long countActive() {
+        return em.createQuery("select count(t) from Trainee t where t.user.active = true", Long.class)
+                .getSingleResult();
+    }
 }

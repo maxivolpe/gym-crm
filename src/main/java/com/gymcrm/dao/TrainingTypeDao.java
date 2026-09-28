@@ -17,4 +17,7 @@ public interface TrainingTypeDao {
     Optional<TrainingType> findByName(String name);
 
     List<TrainingType> findAll();
+
+    /** Tamaño del catalogo; lo usa el health indicator para detectar una base sin sembrar. */
+    long count();
 }

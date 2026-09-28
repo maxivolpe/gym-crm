@@ -130,4 +130,14 @@ class TrainerDaoImplTest {
 
         assertFalse(ids.contains(inactivo.getId()));
     }
+
+    @Test
+    void countActive_cuentaSoloLosTrainersConUsuarioActivo() {
+        long before = dao.countActive();
+        dao.create(newTrainer("Carlos.Activo"));
+        dao.create(new Trainer(new User("Zoe", "Baja", "Zoe.Baja", "pw", false), fitness));
+        em.flush();
+
+        assertEquals(before + 1, dao.countActive());
+    }
 }

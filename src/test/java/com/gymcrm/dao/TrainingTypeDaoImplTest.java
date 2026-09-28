@@ -42,4 +42,9 @@ class TrainingTypeDaoImplTest {
         assertTrue(names.containsAll(java.util.List.of(
                 "FITNESS", "YOGA", "ZUMBA", "STRETCHING", "RESISTANCE", "CARDIO")));
     }
+
+    @Test
+    void count_coincideConElTamanoDelCatalogo() {
+        assertEquals(dao.findAll().size(), dao.count());
+    }
 }

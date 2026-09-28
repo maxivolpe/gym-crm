@@ -3,11 +3,15 @@
 API REST del Gym CRM (`com.gymcrm`): alta y gestion de Trainees y Trainers y de sus trainings.
 Continua sobre el modulo de Hibernate (misma app, misma base y mismos services) y agrega la capa
 web: `@RestController`, autenticacion, validacion, manejo de errores, logging por request y
-documentacion Swagger.
+documentacion Swagger. El modulo de Spring Boot suma Actuator (health indicators y metricas
+Prometheus propias) y perfiles por entorno (`local`, `dev`, `stg`, `prod`), cada uno con su base.
 
-- **Stack:** Java 21, Spring Boot 3.4.1 (Web, Data JPA, AOP, Validation), Hibernate + H2 en memoria,
-  springdoc-openapi 2.7.0, JUnit 5 + Mockito + MockMvc, JaCoCo.
-- **Enunciado cubierto:** los 17 endpoints y las 19 notas de `Task_Rest`.
+- **Stack:** Java 21, Spring Boot 3.4.1 (Web, Data JPA, AOP, Validation, Actuator), Hibernate,
+  H2 en memoria (local) y PostgreSQL (dev/stg/prod), Micrometer + Prometheus, springdoc-openapi
+  2.7.0, JUnit 5 + Mockito + MockMvc, JaCoCo.
+- **Enunciado cubierto:** los 17 endpoints y las 19 notas de `Task_Rest`, y los 3 puntos y 3 notas
+  de `Task_Spring_Boot` (ver [Perfiles y entornos](#perfiles-y-entornos) y
+  [Actuator: health y metricas](#actuator-health-y-metricas)).
 
 ## Como ejecutarla
 
@@ -29,9 +33,13 @@ java -jar target/gym-crm-1.0-SNAPSHOT.jar
 | API | http://localhost:8080/api |
 | Swagger UI | http://localhost:8080/swagger-ui.html |
 | OpenAPI (JSON) | http://localhost:8080/v3/api-docs |
+| Health | http://localhost:8080/actuator/health |
+| Info | http://localhost:8080/actuator/info |
+| Metricas (Prometheus) | http://localhost:8080/actuator/prometheus |
 
-La base es H2 **en memoria**: se recrea en cada arranque (`create-drop`) y se siembra desde
-`src/main/resources/import.sql`. Son datos de demo:
+Sin elegir perfil arranca en **`local`**: base H2 **en memoria**, que se recrea en cada arranque
+(`create-drop`) y se siembra desde `src/main/resources/import.sql`. Para los otros entornos ver
+[Perfiles y entornos](#perfiles-y-entornos). Los datos de demo:
 
 | Rol | Username | Password | Detalle |
 |---|---|---|---|
@@ -46,6 +54,103 @@ Tipos de entrenamiento (catalogo constante, Nota 14): `FITNESS`, `YOGA`, `ZUMBA`
 
 La demo de consola de los modulos anteriores (`ConsoleRunner`) esta **apagada por defecto**; para
 verla: `java -jar target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.console-demo=true`.
+
+## Perfiles y entornos
+
+Cada entorno es un perfil de Spring con su propio `application-{perfil}.properties`; lo comun queda
+en `application.properties`. Lo que cambia entre entornos es sobre todo la base de datos (Nota 2):
+
+| | `local` (por defecto) | `dev` | `stg` | `prod` |
+|---|---|---|---|---|
+| Base | H2 en memoria `gymcrm` | PostgreSQL `gymcrm_dev` | PostgreSQL `gymcrm_stg` | PostgreSQL `gymcrm_prod` |
+| Host / usuario | embebida, `sa` | `DB_HOST` / `DB_USERNAME`, por defecto `localhost` / `gymcrm_dev` | `DB_HOST` / `DB_USERNAME` **obligatorios** | `DB_HOST` / `DB_USERNAME` **obligatorios** |
+| Password | vacio | `DB_PASSWORD` (obligatorio) | `DB_PASSWORD` (obligatorio) | `DB_PASSWORD` (obligatorio) |
+| Pool (Hikari) | default | 5 | 10 | 20, timeout 10 s |
+| Esquema | Hibernate `create-drop` | Hibernate `create-drop` | `validate` + `db/postgresql/schema.sql` | `validate` + `db/postgresql/schema.sql` |
+| Datos al arrancar | demo (`import.sql`) | demo (`import.sql`) | solo el catalogo (`db/postgresql/data.sql`) | solo el catalogo (`db/postgresql/data.sql`) |
+| Log de `com.gymcrm` | DEBUG | DEBUG | INFO | INFO |
+| Endpoints Actuator | health, info, metrics, prometheus | igual | igual | health, info, prometheus |
+| Detalle del health | completo | completo | completo | solo el estado de cada componente |
+| Umbral de latencia de la base | 500 ms | 300 ms | 250 ms | 200 ms |
+
+- **Credenciales:** ningun password esta en el repo. `dev`, `stg` y `prod` lo leen de `DB_PASSWORD`;
+  `stg` y `prod` tampoco tienen host ni usuario por defecto, para no conectarse por error a otra
+  base. Si falta alguna variable, `DataSourceSettingsValidator` corta el arranque antes de crear el
+  DataSource y nombra lo que falta (`Configuracion de base de datos incompleta para el perfil [prod]
+  ... Could not resolve placeholder 'DB_PASSWORD'`). Sin ese chequeo Spring Boot dejaria el
+  placeholder como texto literal e intentaria conectarse igual, con el host `${DB_HOST}` o el
+  password `${DB_PASSWORD}`.
+- **Esquema en stg/prod:** los datos sobreviven a los reinicios. Hibernate no toca el esquema y solo
+  valida que coincida con las `@Entity`; lo crean los scripts idempotentes de `db/postgresql/`, que
+  Spring ejecuta en cada arranque (`spring.sql.init`). `PostgresSchemaScriptsIntegrationTest` corre
+  esos mismos scripts con `validate` en cada build, asi que si una entidad y el script dejan de
+  coincidir, el build falla.
+- **Log de arranque:** la ultima linea confirma entorno y base (la URL sin parametros, que podrian
+  llevar credenciales):
+  `Gym CRM listo | entorno=dev | perfiles=[dev] | base de datos=jdbc:postgresql://localhost:5432/gymcrm_dev`.
+
+Para probar `dev`, `stg` y `prod` en una sola maquina con PostgreSQL, primero se crean las tres bases
+y sus usuarios (una vez, como superusuario):
+
+```bash
+psql -U postgres -v dev_password=... -v stg_password=... -v prod_password=... -f scripts/postgresql/create-databases.sql
+```
+
+Despues se elige el perfil al arrancar (en PowerShell: `$env:DB_PASSWORD="..."`, etc.):
+
+```bash
+DB_PASSWORD=... java -jar target/gym-crm-1.0-SNAPSHOT.jar --spring.profiles.active=dev
+```
+
+```bash
+DB_HOST=localhost DB_USERNAME=gymcrm_prod DB_PASSWORD=... java -jar target/gym-crm-1.0-SNAPSHOT.jar --spring.profiles.active=prod
+```
+
+## Actuator: health y metricas
+
+### Health indicators propios (`/actuator/health`)
+
+Se suman a los de Boot (`db`, `diskSpace`, `ping`):
+
+| Componente | Que verifica | Estados |
+|---|---|---|
+| `databaseLatency` | Cuanto tarda la base en entregar y validar una conexion, contra un umbral por entorno (`gymcrm.health.database.max-latency`). Boot ya informa si la base responde; este indicador mide ademas cuanto tarda. | `UP` dentro del umbral · `DEGRADED` (estado propio) por encima: la app sigue atendiendo y responde HTTP 200 · `DOWN` si no valida o falla la conexion: HTTP 503 |
+| `trainingTypeCatalog` | Que el catalogo constante `training_types` este sembrado: sin tipos no se puede registrar un trainer ni agendar un training, aunque la base este arriba. | `UP` con la cantidad de tipos · `DOWN` si esta vacio o la consulta falla |
+
+```json
+{"status":"UP","components":{
+  "databaseLatency":{"status":"UP","details":{"latencyMs":1,"thresholdMs":500}},
+  "trainingTypeCatalog":{"status":"UP","details":{"trainingTypes":6}}, "db":{...}, ...}}
+```
+
+El orden de severidad es `down, out-of-service, degraded, up, unknown`
+(`management.endpoint.health.status.order`): un componente `DOWN` gana a uno `DEGRADED` en el
+estado general.
+
+### Metricas propias (`/actuator/prometheus`)
+
+| Prometheus | Tipo | Que mide | Como se registra |
+|---|---|---|---|
+| `gymcrm_registrations_total{type="trainee"\|"trainer", result}` | counter | Altas de perfiles | `@Counted` en `createTraineeProfile` / `createTrainerProfile` |
+| `gymcrm_logins_total{result="success"\|"failure"}` | counter | Intentos de login. Un body invalido (400) no cuenta. | `@Counted` en `AuthController.login` |
+| `gymcrm_trainings_creation_seconds_{count,sum,max}` | timer | Cantidad y duracion de las altas de training | `@Timed` en `TrainingServiceImpl.createTraining` |
+| `gymcrm_users_active{role="trainee"\|"trainer"}` | gauge | Usuarios activos por rol, leidos de la base en cada scrape | `ActiveUsersMetrics` (`MeterBinder`) |
+
+- Todas llevan las etiquetas `application="gym-crm"` y `environment="<perfil>"`.
+- Los nombres estan centralizados en `MetricNames`. Los contadores y el timer aparecen a partir de su
+  primer evento; el gauge, desde el arranque.
+- Los contadores y el timer usan anotaciones: los aspectos de Micrometer (`CountedAspect`, `TimedAspect`,
+  activados con `management.observations.annotations.enabled=true`) los registran sin tocar la logica
+  de los services, igual que los aspectos de logging del modulo AOP.
+
+Para verlas en Prometheus, con la app corriendo en el puerto 8080:
+
+```bash
+prometheus --config.file=monitoring/prometheus.yml
+```
+
+y en http://localhost:9090 consultar, por ejemplo, `gymcrm_users_active` o
+`rate(gymcrm_logins_total{result="failure"}[5m])`.
 
 ## Autenticacion (Nota 3)
 
@@ -175,8 +280,10 @@ request, para ubicar sus lineas en el log:
    ```
 
 Niveles: `DEBUG` detalle interno de los services, `INFO` una linea por request y eventos de negocio,
-`WARN` requests rechazados y autenticaciones fallidas, `ERROR` errores inesperados (500) con stack
-trace.
+`WARN` requests rechazados, autenticaciones fallidas y health indicators en `DOWN`/`DEGRADED`,
+`ERROR` errores inesperados (500) con stack trace. El nivel de `com.gymcrm` depende del perfil
+(`DEBUG` en local/dev, `INFO` en stg/prod). Las rutas `/actuator/**` no pasan por el log por request:
+Prometheus scrapea cada 15 s y cada respuesta es el texto completo de las metricas.
 
 El eco SQL de Hibernate (`spring.jpa.show-sql`) esta **apagado**: encendido imprime las filas de
 `import.sql` al arrancar (con los passwords de demo) y una linea por consulta de cada request. Para
@@ -226,9 +333,18 @@ src/main/java/com/gymcrm
   exception/     excepciones de negocio y GlobalExceptionHandler (ProblemDetail)
   web/security/  BasicAuthArgumentResolver (@AuthPrincipal), SelfAccessGuard
   web/logging/   TransactionIdFilter, RequestResponseLoggingFilter, SensitiveDataRedactor
-  config/        OpenApiConfig, WebMvcConfig
+  actuator/health/   DatabaseLatencyHealthIndicator, TrainingTypeCatalogHealthIndicator
+  actuator/metrics/  MetricNames, ActiveUsersMetrics (gauge)
+  config/        OpenApiConfig, WebMvcConfig, StartupEnvironmentLogger, DataSourceSettingsValidator
   aspect/        LoggingAspect (modulo AOP)
   facade/, console/  demo de consola (opt-in)
+src/main/resources
+  application.properties              configuracion comun
+  application-{local,dev,stg,prod}.properties   lo propio de cada entorno
+  import.sql                          datos de demo (local y dev)
+  db/postgresql/                      schema.sql + data.sql (stg y prod)
+monitoring/prometheus.yml             scrape de /actuator/prometheus
+scripts/postgresql/                   crea las bases dev/stg/prod en un PostgreSQL local
 ```
 
 Ver tambien [docs/HIBERNATE.md](docs/HIBERNATE.md) para el esquema y la capa de persistencia.

@@ -1,5 +1,6 @@
 package com.gymcrm.service;
 
+import com.gymcrm.actuator.metrics.MetricNames;
 import com.gymcrm.dao.TrainerDao;
 import com.gymcrm.dao.TrainingTypeDao;
 import com.gymcrm.domain.Trainer;
@@ -9,6 +10,7 @@ import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
 import com.gymcrm.util.CredentialsGenerator;
 import com.gymcrm.util.Validations;
+import io.micrometer.core.annotation.Counted;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -43,6 +45,8 @@ public class TrainerServiceImpl implements TrainerService {
     }
 
     @Override
+    @Counted(value = MetricNames.REGISTRATIONS, description = MetricNames.REGISTRATIONS_DESCRIPTION,
+            extraTags = {MetricNames.TAG_TYPE, MetricNames.TRAINER})
     public Trainer createTrainerProfile(String firstName, String lastName, String specializationName) {
         Validations.requireText(firstName, "firstName");
         Validations.requireText(lastName, "lastName");

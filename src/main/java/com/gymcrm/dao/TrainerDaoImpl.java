@@ -87,4 +87,10 @@ public class TrainerDaoImpl implements TrainerDao {
                 .setParameter("traineeUsername", traineeUsername)
                 .getResultList();
     }
+
+    @Override
+    public long countActive() {
+        return em.createQuery("select count(t) from Trainer t where t.user.active = true", Long.class)
+                .getSingleResult();
+    }
 }

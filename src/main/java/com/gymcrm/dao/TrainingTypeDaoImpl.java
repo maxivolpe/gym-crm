@@ -37,4 +37,9 @@ public class TrainingTypeDaoImpl implements TrainingTypeDao {
         return em.createQuery("select tt from TrainingType tt order by tt.id", TrainingType.class)
                 .getResultList();
     }
+
+    @Override
+    public long count() {
+        return em.createQuery("select count(tt) from TrainingType tt", Long.class).getSingleResult();
+    }
 }

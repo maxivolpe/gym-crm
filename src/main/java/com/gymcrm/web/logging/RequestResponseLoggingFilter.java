@@ -32,10 +32,15 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(RequestResponseLoggingFilter.class);
     private static final int MAX_LOGGED_BODY_LENGTH = 2000;
 
+    /**
+     * Fuera del log por request: la documentacion (Swagger) y Actuator. Prometheus scrapea
+     * /actuator/prometheus cada pocos segundos y su respuesta es todo el texto de metricas: loguearlo
+     * taparia el log de la API con ruido sin valor de negocio.
+     */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = request.getRequestURI();
-        return uri.startsWith("/swagger-ui") || uri.startsWith("/v3/api-docs");
+        return uri.startsWith("/swagger-ui") || uri.startsWith("/v3/api-docs") || uri.startsWith("/actuator");
     }
 
     @Override

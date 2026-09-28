@@ -24,4 +24,7 @@ public interface TrainerDao {
      * (requerimiento 17).
      */
     List<Trainer> findNotAssignedToTrainee(String traineeUsername);
+
+    /** Cantidad de trainers con el usuario activo (gauge {@code gymcrm.users.active}). */
+    long countActive();
 }

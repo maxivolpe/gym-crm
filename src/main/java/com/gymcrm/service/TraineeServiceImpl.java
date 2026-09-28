@@ -1,5 +1,6 @@
 package com.gymcrm.service;
 
+import com.gymcrm.actuator.metrics.MetricNames;
 import com.gymcrm.aspect.EnableArgumentLogging;
 import com.gymcrm.aspect.EnableExecutionTimeLogging;
 import com.gymcrm.aspect.EnableReturnValueLogging;
@@ -12,6 +13,7 @@ import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
 import com.gymcrm.util.CredentialsGenerator;
 import com.gymcrm.util.Validations;
+import io.micrometer.core.annotation.Counted;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -53,6 +55,8 @@ public class TraineeServiceImpl implements TraineeService {
     @EnableArgumentLogging
     @EnableReturnValueLogging
     @EnableExecutionTimeLogging
+    @Counted(value = MetricNames.REGISTRATIONS, description = MetricNames.REGISTRATIONS_DESCRIPTION,
+            extraTags = {MetricNames.TAG_TYPE, MetricNames.TRAINEE})
     public Trainee createTraineeProfile(String firstName, String lastName, LocalDate dateOfBirth, String address) {
         Validations.requireText(firstName, "firstName");
         Validations.requireText(lastName, "lastName");

@@ -154,4 +154,16 @@ class TraineeDaoImplTest {
 
         assertTrue(dao.usernameExists("Ana.Exists"));
     }
+
+    @Test
+    void countActive_cuentaSoloLosTraineesConUsuarioActivo() {
+        long before = dao.countActive();
+        dao.create(newTrainee("Ana.Activa"));
+        Trainee inactiva = newTrainee("Ana.Inactiva");
+        inactiva.getUser().setActive(false);
+        dao.create(inactiva);
+        em.flush();
+
+        assertEquals(before + 1, dao.countActive());
+    }
 }
