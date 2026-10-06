@@ -1,7 +1,10 @@
 package com.gymcrm.facade;
 
 import com.gymcrm.domain.Trainee;
+import com.gymcrm.domain.Trainer;
+import com.gymcrm.security.jwt.IssuedToken;
 import com.gymcrm.service.AuthenticationService;
+import com.gymcrm.service.Registered;
 import com.gymcrm.service.TraineeService;
 import com.gymcrm.service.TrainerService;
 import com.gymcrm.service.TrainingService;
@@ -11,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -42,10 +46,12 @@ class GymFacadeTest {
     }
 
     @Test
-    void authenticate_delegaEnAuthenticationService() {
-        facade.authenticate("John.Doe", "pw");
+    void login_delegaEnAuthenticationServiceYDevuelveElToken() {
+        IssuedToken token = new IssuedToken("jwt", Instant.parse("2026-01-15T10:00:00Z"),
+                Instant.parse("2026-01-15T10:30:00Z"));
+        when(authenticationService.login("John.Doe", "pw")).thenReturn(token);
 
-        verify(authenticationService).authenticate("John.Doe", "pw");
+        assertEquals(token, facade.login("John.Doe", "pw"));
     }
 
     @Test
@@ -57,109 +63,117 @@ class GymFacadeTest {
 
     @Test
     void createTrainee_delegaEnTraineeService() {
-        Trainee expected = new Trainee();
+        Registered<Trainee> expected = new Registered<>(new Trainee(), "pw");
         when(traineeService.createTraineeProfile("Ana", "Lopez", LocalDate.of(2000, 1, 1), "Dir"))
                 .thenReturn(expected);
 
-        Trainee result = facade.createTrainee("Ana", "Lopez", LocalDate.of(2000, 1, 1), "Dir");
+        Registered<Trainee> result = facade.createTrainee("Ana", "Lopez", LocalDate.of(2000, 1, 1), "Dir");
 
         assertEquals(expected, result);
     }
 
     @Test
     void setTraineeActive_delegaEnTraineeService() {
-        facade.setTraineeActive("u", "p", false);
+        facade.setTraineeActive("u", false);
 
-        verify(traineeService).setTraineeActive("u", "p", false);
+        verify(traineeService).setTraineeActive("u", false);
     }
 
     @Test
     void deleteTrainee_delegaEnTraineeService() {
-        facade.deleteTrainee("u", "p");
+        facade.deleteTrainee("u");
 
-        verify(traineeService).deleteTraineeProfile("u", "p");
+        verify(traineeService).deleteTraineeProfile("u");
+    }
+
+    @Test
+    void listTrainees_delegaEnTraineeService() {
+        facade.listTrainees();
+
+        verify(traineeService).getAllTrainees();
     }
 
     @Test
     void updateTraineeTrainers_delegaEnTraineeService() {
-        facade.updateTraineeTrainers("u", "p", List.of(1L, 2L));
+        facade.updateTraineeTrainers("u", List.of(1L, 2L));
 
-        verify(traineeService).updateTraineeTrainers("u", "p", List.of(1L, 2L));
+        verify(traineeService).updateTraineeTrainers("u", List.of(1L, 2L));
     }
 
     @Test
     void createTrainer_delegaEnTrainerService() {
-        facade.createTrainer("Carlos", "Diaz", "FITNESS");
+        Registered<Trainer> expected = new Registered<>(new Trainer(), "pw");
+        when(trainerService.createTrainerProfile("Carlos", "Diaz", "FITNESS")).thenReturn(expected);
 
-        verify(trainerService).createTrainerProfile("Carlos", "Diaz", "FITNESS");
+        assertEquals(expected, facade.createTrainer("Carlos", "Diaz", "FITNESS"));
     }
 
     @Test
     void listUnassignedTrainers_delegaEnTrainerService() {
-        facade.listUnassignedTrainers("Ana.Lopez", "p");
+        facade.listUnassignedTrainers("Ana.Lopez");
 
-        verify(trainerService).getUnassignedTrainers("Ana.Lopez", "p");
+        verify(trainerService).getUnassignedTrainers("Ana.Lopez");
     }
 
     @Test
     void scheduleTraining_delegaEnTrainingService() {
         LocalDate date = LocalDate.of(2026, 9, 1);
 
-        facade.scheduleTraining("u", "p", 1L, 2L, "Sesion", "CARDIO", date, 45);
+        facade.scheduleTraining("u", 1L, 2L, "Sesion", "CARDIO", date, 45);
 
-        verify(trainingService).createTraining("u", "p", 1L, 2L, "Sesion", "CARDIO", date, 45);
+        verify(trainingService).createTraining("u", 1L, 2L, "Sesion", "CARDIO", date, 45);
     }
 
     @Test
     void listTraineeTrainings_delegaEnTrainingService() {
         LocalDate from = LocalDate.of(2026, 1, 1);
 
-        facade.listTraineeTrainings("u", "p", from, null, "Carlos", "CARDIO");
+        facade.listTraineeTrainings("u", from, null, "Carlos", "CARDIO");
 
-        verify(trainingService).getTraineeTrainings("u", "p", from, null, "Carlos", "CARDIO");
+        verify(trainingService).getTraineeTrainings("u", from, null, "Carlos", "CARDIO");
     }
 
     @Test
     void listTrainings_delegaEnTrainingService() {
-        facade.listTrainings("u", "p");
+        facade.listTrainings();
 
-        verify(trainingService).getAllTrainings("u", "p");
+        verify(trainingService).getAllTrainings();
     }
 
     @Test
     void updateTrainee_delegaEnTraineeService() {
         LocalDate dob = LocalDate.of(2000, 1, 1);
 
-        facade.updateTrainee("u", "p", 1L, "Ana", "Lopez", dob, "Dir", true);
+        facade.updateTrainee(1L, "Ana", "Lopez", dob, "Dir", true);
 
-        verify(traineeService).updateTraineeProfile("u", "p", 1L, "Ana", "Lopez", dob, "Dir", true);
+        verify(traineeService).updateTraineeProfile(1L, "Ana", "Lopez", dob, "Dir", true);
     }
 
     @Test
     void updateTrainer_delegaEnTrainerService() {
-        facade.updateTrainer("u", "p", 1L, "Carlos", "Diaz", "YOGA", true);
+        facade.updateTrainer(1L, "Carlos", "Diaz", "YOGA", true);
 
-        verify(trainerService).updateTrainerProfile("u", "p", 1L, "Carlos", "Diaz", "YOGA", true);
+        verify(trainerService).updateTrainerProfile(1L, "Carlos", "Diaz", "YOGA", true);
     }
 
     @Test
     void setTrainerActive_delegaEnTrainerService() {
-        facade.setTrainerActive("u", "p", true);
+        facade.setTrainerActive("u", true);
 
-        verify(trainerService).setTrainerActive("u", "p", true);
+        verify(trainerService).setTrainerActive("u", true);
     }
 
     @Test
     void listTrainers_delegaEnTrainerService() {
-        facade.listTrainers("u", "p");
+        facade.listTrainers();
 
-        verify(trainerService).getAllTrainers("u", "p");
+        verify(trainerService).getAllTrainers();
     }
 
     @Test
     void listTrainerTrainings_delegaEnTrainingService() {
-        facade.listTrainerTrainings("u", "p", null, null, "Ana");
+        facade.listTrainerTrainings("u", null, null, "Ana");
 
-        verify(trainingService).getTrainerTrainings("u", "p", null, null, "Ana");
+        verify(trainingService).getTrainerTrainings("u", null, null, "Ana");
     }
 }

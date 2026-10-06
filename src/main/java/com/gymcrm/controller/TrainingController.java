@@ -7,8 +7,8 @@ import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.service.TraineeService;
 import com.gymcrm.service.TrainerService;
 import com.gymcrm.service.TrainingService;
-import com.gymcrm.web.security.AuthPrincipal;
-import com.gymcrm.web.security.Credentials;
+import com.gymcrm.config.OpenApiConfig;
+import com.gymcrm.security.AuthenticatedUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -16,6 +16,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,9 +25,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Endpoint 14 (Add Training). Sin update/delete via REST (Nota 6): esta es la unica escritura
  * sobre trainings. Un training lo agenda una de las dos personas que participan de el: quien
- * llama (autenticado con {@code Authorization: Basic}, Nota 3) tiene que ser el trainee o el
+ * llama (autenticado con el token Bearer, Nota 3) tiene que ser el trainee o el
  * trainer indicados; la regla vive en {@code TrainingService.createTraining} y devuelve 403 si no.
- * No usa {@link com.gymcrm.web.security.SelfAccessGuard} porque ahi la parte "propia" puede ser
+ * No usa {@link com.gymcrm.security.SelfAccessGuard} porque ahi la parte "propia" puede ser
  * cualquiera de las dos.
  */
 @RestController
@@ -46,7 +47,7 @@ public class TrainingController {
     }
 
     @PostMapping
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Add Training",
             description = "Solo el trainee o el trainer del training pueden agendarlo. El tipo de "
                     + "entrenamiento se toma de la especialidad del trainer.")
@@ -58,19 +59,19 @@ public class TrainingController {
             @ApiResponse(responseCode = "404", description = "El trainee o el trainer indicado no existe")
     })
     public ResponseEntity<Void> addTraining(@RequestBody @Valid TrainingCreateRequest request,
-                                             @AuthPrincipal Credentials credentials) {
+                                             @AuthenticationPrincipal AuthenticatedUser caller) {
         Trainee trainee = traineeService
-                .findByUsername(credentials.username(), credentials.password(), request.traineeUsername())
+                .getTraineeByUsername(request.traineeUsername())
                 .orElseThrow(() -> new EntityNotFoundException(
                         "No existe Trainee con username " + request.traineeUsername()));
         Trainer trainer = trainerService
-                .findByUsername(credentials.username(), credentials.password(), request.trainerUsername())
+                .getTrainerByUsername(request.trainerUsername())
                 .orElseThrow(() -> new EntityNotFoundException(
                         "No existe Trainer con username " + request.trainerUsername()));
 
-        trainingService.createTraining(credentials.username(), credentials.password(),
-                trainee.getId(), trainer.getId(), request.trainingName(),
-                trainer.getSpecialization().getName(), request.trainingDate(), request.trainingDuration());
+        trainingService.createTraining(caller.username(), trainee.getId(), trainer.getId(),
+                request.trainingName(), trainer.getSpecialization().getName(), request.trainingDate(),
+                request.trainingDuration());
         return ResponseEntity.ok().build();
     }
 }

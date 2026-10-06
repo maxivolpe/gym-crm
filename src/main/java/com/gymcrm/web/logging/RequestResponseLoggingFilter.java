@@ -26,7 +26,7 @@ import java.nio.charset.StandardCharsets;
  * campos sensibles del body via {@link SensitiveDataRedactor} antes de escribir la linea.</p>
  */
 @Component
-@Order(2)
+@Order(TransactionIdFilter.ORDER + 1)
 public class RequestResponseLoggingFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RequestResponseLoggingFilter.class);

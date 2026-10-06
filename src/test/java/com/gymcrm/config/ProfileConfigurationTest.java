@@ -30,7 +30,8 @@ class ProfileConfigurationTest {
 
     /** Variables de entorno simuladas, como las que tendria un despliegue de stg o prod. */
     private static final Map<String, Object> DEPLOYMENT_ENV = Map.of(
-            "DB_HOST", "db.internal", "DB_USERNAME", "gymcrm_app", "DB_PASSWORD", "desde-el-entorno");
+            "DB_HOST", "db.internal", "DB_USERNAME", "gymcrm_app", "DB_PASSWORD", "desde-el-entorno",
+            "JWT_SECRET", "secreto-jwt-de-prueba-con-mas-de-32-caracteres");
 
     /**
      * Entorno aislado: se quitan las variables y propiedades REALES de la maquina (FIRST: el
@@ -72,7 +73,7 @@ class ProfileConfigurationTest {
 
     @Test
     void dev_sinVariables_usaElPostgresDeLaMaquinaLocal() {
-        ConfigurableEnvironment env = resolve(Map.of("DB_PASSWORD", "x"), "dev");
+        ConfigurableEnvironment env = resolve(Map.of("DB_PASSWORD", "x", "JWT_SECRET", "y"), "dev");
 
         assertEquals("jdbc:postgresql://localhost:5432/gymcrm_dev", env.getProperty("spring.datasource.url"));
         assertEquals("gymcrm_dev", env.getProperty("spring.datasource.username"));
@@ -92,23 +93,70 @@ class ProfileConfigurationTest {
     @ParameterizedTest
     @ValueSource(strings = {"stg", "prod"})
     void stgYProd_exigenHostYUsuarioExplicitos(String profile) {
-        String failure = startupFailure(resolve(Map.of("DB_PASSWORD", "x"), profile));
+        String failure = startupFailure(resolve(Map.of("DB_PASSWORD", "x", "JWT_SECRET", "y"), profile));
 
         assertTrue(failure.contains("DB_HOST"));
         assertTrue(failure.contains("DB_USERNAME"));
     }
 
-    @Test
-    void dev_conSoloElPassword_arrancaSinErroresDeConfiguracion() {
-        ConfigurableEnvironment env = resolve(Map.of("DB_PASSWORD", "x"), "dev");
+    @ParameterizedTest
+    @ValueSource(strings = {"dev", "stg", "prod"})
+    void jwt_elSecretoSaleSoloDeLaVariableDeEntorno_yFaltarloCortaElArranque(String profile) {
+        assertEquals("secreto-jwt-de-prueba-con-mas-de-32-caracteres",
+                resolve(DEPLOYMENT_ENV, profile).getProperty("gymcrm.security.jwt.secret"));
 
-        assertDoesNotThrow(() -> DataSourceSettingsValidatorTest.validate(env));
+        ConfigurableEnvironment withoutSecret = resolve(
+                Map.of("DB_HOST", "h", "DB_USERNAME", "u", "DB_PASSWORD", "p"), profile);
+        // Sin JWT_SECRET no hay valor por defecto: firmar con un secreto del repo permitiria falsificar tokens.
+        assertTrue(startupFailure(withoutSecret).contains("JWT_SECRET"));
     }
 
-    /** Lo que corta el arranque real ante una variable faltante: {@link DataSourceSettingsValidator}. */
+    @Test
+    void jwt_enLocal_elSecretoEsOpcional_yAusenteGeneraUnaClaveEfimera() {
+        ConfigurableEnvironment local = resolve(Map.of(), "local");
+
+        assertEquals("", local.getProperty("gymcrm.security.jwt.secret"));
+        assertDoesNotThrow(() -> RequiredSettingsValidatorTest.validate(local));
+    }
+
+    @Test
+    void seguridad_losValoresPorDefectoSonLosDelEnunciado() {
+        ConfigurableEnvironment env = resolve(DEPLOYMENT_ENV, "prod");
+
+        assertEquals("3", env.getProperty("gymcrm.security.login-attempts.max-failed-attempts"));
+        assertEquals("5m", env.getProperty("gymcrm.security.login-attempts.lock-duration"));
+        assertEquals("30m", env.getProperty("gymcrm.security.jwt.expiration"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"stg", "prod"})
+    void cors_enStgYProd_sinLaVariableNoSePermiteNingunOrigen(String profile) {
+        assertEquals("", resolve(DEPLOYMENT_ENV, profile).getProperty("gymcrm.security.cors.allowed-origins"));
+
+        Map<String, Object> withOrigins = new java.util.HashMap<>(DEPLOYMENT_ENV);
+        withOrigins.put("CORS_ALLOWED_ORIGINS", "https://app.example.com");
+        assertEquals("https://app.example.com",
+                resolve(withOrigins, profile).getProperty("gymcrm.security.cors.allowed-origins"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"local", "dev"})
+    void cors_enLocalYDev_seDejanLosOrigenesDeUnFrontDeDesarrollo(String profile) {
+        assertTrue(resolve(DEPLOYMENT_ENV, profile).getProperty("gymcrm.security.cors.allowed-origins")
+                .contains("http://localhost:3000"));
+    }
+
+    @Test
+    void dev_conSoloElPassword_arrancaSinErroresDeConfiguracion() {
+        ConfigurableEnvironment env = resolve(Map.of("DB_PASSWORD", "x", "JWT_SECRET", "y"), "dev");
+
+        assertDoesNotThrow(() -> RequiredSettingsValidatorTest.validate(env));
+    }
+
+    /** Lo que corta el arranque real ante una variable faltante: {@link RequiredSettingsValidator}. */
     private static String startupFailure(ConfigurableEnvironment env) {
         return assertThrows(IllegalStateException.class,
-                () -> DataSourceSettingsValidatorTest.validate(env)).getMessage();
+                () -> RequiredSettingsValidatorTest.validate(env)).getMessage();
     }
 
     @ParameterizedTest

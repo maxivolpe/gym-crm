@@ -7,8 +7,6 @@ import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.TrainingType;
 import com.gymcrm.domain.User;
 import com.gymcrm.exception.EntityNotFoundException;
-import com.gymcrm.exception.ValidationException;
-import com.gymcrm.util.CredentialsGenerator;
 import com.gymcrm.util.Validations;
 import io.micrometer.core.annotation.Counted;
 import org.slf4j.Logger;
@@ -21,8 +19,8 @@ import java.util.Optional;
 
 /**
  * Analogo a {@link TraineeServiceImpl} pero para Trainer (sin delete: el enunciado no lo pide).
- * Autenticacion (Nota 2) + validacion de obligatorios (Nota 3), y resolucion del nombre de la
- * especialidad contra {@link TrainingTypeDao}.
+ * Validacion de obligatorios (Nota 3) y resolucion del nombre de la especialidad contra
+ * {@link TrainingTypeDao}. La autenticacion la resuelve Spring Security antes de llegar aca.
  */
 @Service
 @Transactional
@@ -32,40 +30,33 @@ public class TrainerServiceImpl implements TrainerService {
 
     private final TrainerDao trainerDao;
     private final TrainingTypeDao trainingTypeDao;
-    private final CredentialsGenerator credentialsGenerator;
-    private final AuthenticationService authenticationService;
+    private final UserFactory userFactory;
 
-    public TrainerServiceImpl(TrainerDao trainerDao, TrainingTypeDao trainingTypeDao,
-                              CredentialsGenerator credentialsGenerator,
-                              AuthenticationService authenticationService) {
+    public TrainerServiceImpl(TrainerDao trainerDao, TrainingTypeDao trainingTypeDao, UserFactory userFactory) {
         this.trainerDao = trainerDao;
         this.trainingTypeDao = trainingTypeDao;
-        this.credentialsGenerator = credentialsGenerator;
-        this.authenticationService = authenticationService;
+        this.userFactory = userFactory;
     }
 
     @Override
     @Counted(value = MetricNames.REGISTRATIONS, description = MetricNames.REGISTRATIONS_DESCRIPTION,
             extraTags = {MetricNames.TAG_TYPE, MetricNames.TRAINER})
-    public Trainer createTrainerProfile(String firstName, String lastName, String specializationName) {
+    public Registered<Trainer> createTrainerProfile(String firstName, String lastName, String specializationName) {
         Validations.requireText(firstName, "firstName");
         Validations.requireText(lastName, "lastName");
         Validations.requireText(specializationName, "specialization");
 
         TrainingType specialization = resolveType(specializationName);
-        String username = credentialsGenerator.generateUsername(firstName, lastName);
-        String password = credentialsGenerator.generatePassword();
-        User user = new User(firstName, lastName, username, password, true);
-        Trainer trainer = new Trainer(user, specialization);
-        Trainer created = trainerDao.create(trainer);
-        log.info("Perfil de trainer creado para {} {} (username={})", firstName, lastName, username);
-        return created;
+        Registered<User> newUser = userFactory.newUser(firstName, lastName);
+        Trainer created = trainerDao.create(new Trainer(newUser.profile(), specialization));
+        log.info("Perfil de trainer creado para {} {} (username={})", firstName, lastName,
+                newUser.profile().getUsername());
+        return new Registered<>(created, newUser.rawPassword());
     }
 
     @Override
-    public Trainer updateTrainerProfile(String username, String password, Long id, String firstName,
-                                         String lastName, String specializationName, boolean active) {
-        authenticationService.authenticate(username, password);
+    public Trainer updateTrainerProfile(Long id, String firstName, String lastName, String specializationName,
+                                        boolean active) {
         Validations.requireNotNull(id, "id");
         Validations.requireText(firstName, "firstName");
         Validations.requireText(lastName, "lastName");
@@ -87,8 +78,7 @@ public class TrainerServiceImpl implements TrainerService {
     }
 
     @Override
-    public void setTrainerActive(String username, String password, boolean active) {
-        authenticationService.authenticate(username, password);
+    public void setTrainerActive(String username, boolean active) {
         Trainer trainer = trainerDao.findByUsername(username)
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainer con username " + username));
 
@@ -99,29 +89,19 @@ public class TrainerServiceImpl implements TrainerService {
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<Trainer> getTrainerByUsername(String username, String password) {
-        authenticationService.authenticate(username, password);
+    public Optional<Trainer> getTrainerByUsername(String username) {
         return trainerDao.findByUsername(username);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<Trainer> findByUsername(String username, String password, String targetUsername) {
-        authenticationService.authenticate(username, password);
-        return trainerDao.findByUsername(targetUsername);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<Trainer> getAllTrainers(String username, String password) {
-        authenticationService.authenticate(username, password);
+    public List<Trainer> getAllTrainers() {
         return trainerDao.findAll();
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<Trainer> getUnassignedTrainers(String traineeUsername, String password) {
-        authenticationService.authenticate(traineeUsername, password);
+    public List<Trainer> getUnassignedTrainers(String traineeUsername) {
         List<Trainer> result = trainerDao.findNotAssignedToTrainee(traineeUsername);
         log.debug("Trainers no asignados al trainee {}: {}", traineeUsername, result.size());
         return result;

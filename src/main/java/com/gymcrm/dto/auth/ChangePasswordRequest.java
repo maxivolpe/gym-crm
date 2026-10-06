@@ -12,7 +12,7 @@ public record ChangePasswordRequest(
         @NotBlank @Schema(format = "password") String oldPassword,
         @NotBlank @Schema(format = "password") String newPassword) {
 
-    /** El toString() de un record incluiria ambos passwords: se enmascaran, como en {@code User} y {@code Credentials}. */
+    /** El toString() de un record incluiria ambos passwords: se enmascaran, como en {@code User} y {@code LoginRequest}. */
     @Override
     public String toString() {
         return "ChangePasswordRequest[username=" + username + ", oldPassword=****, newPassword=****]";

@@ -23,9 +23,9 @@ import java.util.List;
 
 /**
  * A diferencia de Trainee/Trainer, aca no se generan credenciales: un Training no es un usuario.
- * La responsabilidad propia de este servicio es autenticar al que agenda (Nota 2), validar los
- * campos (Nota 3) y resolver las tres referencias del registro (trainee, trainer y tipo) contra
- * la base antes de guardarlo.
+ * La responsabilidad propia de este servicio es validar los campos (Nota 3), resolver las tres
+ * referencias del registro (trainee, trainer y tipo) contra la base antes de guardarlo y verificar
+ * que quien agenda sea parte del training. La autenticacion la resuelve Spring Security antes.
  */
 @Service
 @Transactional
@@ -37,23 +37,20 @@ public class TrainingServiceImpl implements TrainingService {
     private final TraineeDao traineeDao;
     private final TrainerDao trainerDao;
     private final TrainingTypeDao trainingTypeDao;
-    private final AuthenticationService authenticationService;
 
     public TrainingServiceImpl(TrainingDao trainingDao, TraineeDao traineeDao, TrainerDao trainerDao,
-                               TrainingTypeDao trainingTypeDao, AuthenticationService authenticationService) {
+                               TrainingTypeDao trainingTypeDao) {
         this.trainingDao = trainingDao;
         this.traineeDao = traineeDao;
         this.trainerDao = trainerDao;
         this.trainingTypeDao = trainingTypeDao;
-        this.authenticationService = authenticationService;
     }
 
     @Override
     @Timed(value = MetricNames.TRAINING_CREATION, description = MetricNames.TRAINING_CREATION_DESCRIPTION)
-    public Training createTraining(String username, String password, Long traineeId, Long trainerId,
-                                    String trainingName, String trainingTypeName, LocalDate trainingDate,
-                                    int trainingDurationMinutes) {
-        authenticationService.authenticate(username, password);
+    public Training createTraining(String callerUsername, Long traineeId, Long trainerId, String trainingName,
+                                   String trainingTypeName, LocalDate trainingDate, int trainingDurationMinutes) {
+        Validations.requireText(callerUsername, "callerUsername");
         Validations.requireNotNull(traineeId, "traineeId");
         Validations.requireNotNull(trainerId, "trainerId");
         Validations.requireText(trainingName, "trainingName");
@@ -65,7 +62,7 @@ public class TrainingServiceImpl implements TrainingService {
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con id " + traineeId));
         Trainer trainer = trainerDao.findById(trainerId)
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainer con id " + trainerId));
-        requireParticipant(username, trainee, trainer);
+        requireParticipant(callerUsername, trainee, trainer);
         TrainingType trainingType = trainingTypeDao.findByName(trainingTypeName)
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Tipo de entrenamiento desconocido: " + trainingTypeName));
@@ -86,8 +83,8 @@ public class TrainingServiceImpl implements TrainingService {
     /**
      * Un training lo agendan las dos personas que participan de el: su trainee o su trainer. Sin
      * esta regla cualquier usuario autenticado podria cargar trainings entre terceros y el dato
-     * (que despues aparece en los listados de ambos) perderia sentido. Corre despues de
-     * autenticar: quien llama ya es un usuario valido, lo que se verifica aca es que sea parte.
+     * (que despues aparece en los listados de ambos) perderia sentido. Quien llama ya es un
+     * usuario autenticado (Spring Security): lo que se verifica aca es que sea parte.
      */
     private void requireParticipant(String caller, Trainee trainee, Trainer trainer) {
         boolean isTrainee = caller.equals(trainee.getUser().getUsername());
@@ -100,16 +97,14 @@ public class TrainingServiceImpl implements TrainingService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Training> getAllTrainings(String username, String password) {
-        authenticationService.authenticate(username, password);
+    public List<Training> getAllTrainings() {
         return trainingDao.findAll();
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<Training> getTraineeTrainings(String username, String password, LocalDate fromDate,
-                                              LocalDate toDate, String trainerName, String trainingTypeName) {
-        authenticationService.authenticate(username, password);
+    public List<Training> getTraineeTrainings(String username, LocalDate fromDate, LocalDate toDate,
+                                              String trainerName, String trainingTypeName) {
         List<Training> result = trainingDao.findByTraineeCriteria(
                 username, fromDate, toDate, trainerName, trainingTypeName);
         log.debug("Trainings del trainee {} segun criterios: {} resultado(s)", username, result.size());
@@ -118,9 +113,8 @@ public class TrainingServiceImpl implements TrainingService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Training> getTrainerTrainings(String username, String password, LocalDate fromDate,
-                                              LocalDate toDate, String traineeName) {
-        authenticationService.authenticate(username, password);
+    public List<Training> getTrainerTrainings(String username, LocalDate fromDate, LocalDate toDate,
+                                              String traineeName) {
         List<Training> result = trainingDao.findByTrainerCriteria(username, fromDate, toDate, traineeName);
         log.debug("Trainings del trainer {} segun criterios: {} resultado(s)", username, result.size());
         return result;

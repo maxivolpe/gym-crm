@@ -33,6 +33,9 @@
              funcionan tanto en JDK 21 como en JDK 26. -->
         <mockito.version>5.23.0</mockito.version>
         <byte-buddy.version>1.17.7</byte-buddy.version>
+
+        <!-- JWT (Task_Spring_Security). Fuera del BOM de Boot, por eso la version va pineada aca. -->
+        <jjwt.version>0.13.0</jjwt.version>
     </properties>
 
     <dependencies>
@@ -135,6 +138,42 @@
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- LA dependencia de este modulo (Task_Spring_Security): Spring Security (cadena de filtros,
+             AuthenticationManager/DaoAuthenticationProvider, PasswordEncoder con BCrypt, CORS y
+             logout). Con ella en el classpath Boot protege TODO por defecto; SecurityConfig define las
+             reglas propias (stateless + JWT) y reemplaza los defaults de sesion y formulario. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
+        <!-- JWT (Bearer token). jjwt se reparte en tres jars: la API se usa al compilar; la
+             implementacion y el soporte de Jackson solo hacen falta en runtime. -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Utilidades de test de Spring Security (authentication(...), csrf()) para MockMvc. -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

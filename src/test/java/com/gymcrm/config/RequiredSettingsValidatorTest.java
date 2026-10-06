@@ -9,11 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class DataSourceSettingsValidatorTest {
+class RequiredSettingsValidatorTest {
 
     /** Lo mismo que hace Spring al arrancar: inyecta el Environment y ejecuta el post-procesador. */
     static void validate(Environment environment) {
-        DataSourceSettingsValidator validator = new DataSourceSettingsValidator();
+        RequiredSettingsValidator validator = new RequiredSettingsValidator();
         validator.setEnvironment(environment);
         validator.postProcessBeanFactory(null);
     }

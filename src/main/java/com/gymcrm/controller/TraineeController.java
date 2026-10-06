@@ -3,6 +3,7 @@ package com.gymcrm.controller;
 import com.gymcrm.domain.Trainee;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.Training;
+import com.gymcrm.domain.User;
 import com.gymcrm.dto.common.ActivationRequest;
 import com.gymcrm.dto.common.RegistrationResponse;
 import com.gymcrm.dto.common.TrainerSummaryResponse;
@@ -17,12 +18,15 @@ import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.mapper.TraineeMapper;
 import com.gymcrm.mapper.TrainerMapper;
 import com.gymcrm.mapper.TrainingMapper;
+import com.gymcrm.security.jwt.IssuedToken;
+import com.gymcrm.service.AuthenticationService;
+import com.gymcrm.service.Registered;
 import com.gymcrm.service.TraineeService;
 import com.gymcrm.service.TrainerService;
 import com.gymcrm.service.TrainingService;
-import com.gymcrm.web.security.AuthPrincipal;
-import com.gymcrm.web.security.Credentials;
-import com.gymcrm.web.security.SelfAccessGuard;
+import com.gymcrm.config.OpenApiConfig;
+import com.gymcrm.security.AuthenticatedUser;
+import com.gymcrm.security.SelfAccessGuard;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -32,6 +36,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -57,12 +62,14 @@ public class TraineeController {
     private final TraineeService traineeService;
     private final TrainerService trainerService;
     private final TrainingService trainingService;
+    private final AuthenticationService authenticationService;
 
     public TraineeController(TraineeService traineeService, TrainerService trainerService,
-                              TrainingService trainingService) {
+                              TrainingService trainingService, AuthenticationService authenticationService) {
         this.traineeService = traineeService;
         this.trainerService = trainerService;
         this.trainingService = trainingService;
+        this.authenticationService = authenticationService;
     }
 
     @PostMapping
@@ -73,15 +80,17 @@ public class TraineeController {
             @ApiResponse(responseCode = "400", description = ApiDescriptions.BAD_REQUEST)
     })
     public ResponseEntity<RegistrationResponse> register(@RequestBody @Valid TraineeRegistrationRequest request) {
-        Trainee trainee = traineeService.createTraineeProfile(
+        Registered<Trainee> registered = traineeService.createTraineeProfile(
                 request.firstName(), request.lastName(), request.dateOfBirth(), request.address());
+        User user = registered.profile().getUser();
+        IssuedToken token = authenticationService.issueToken(user.getUsername());
         URI location = ServletUriComponentsBuilder.fromCurrentRequest().path("/{username}")
-                .buildAndExpand(trainee.getUser().getUsername()).toUri();
-        return ResponseEntity.created(location).body(RegistrationResponse.from(trainee.getUser()));
+                .buildAndExpand(user.getUsername()).toUri();
+        return ResponseEntity.created(location).body(RegistrationResponse.of(user, registered.rawPassword(), token));
     }
 
     @GetMapping("/{username}")
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Get Trainee Profile")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = ApiDescriptions.OK),
@@ -90,14 +99,14 @@ public class TraineeController {
             @ApiResponse(responseCode = "404", description = ApiDescriptions.NOT_FOUND)
     })
     public ResponseEntity<TraineeProfileResponse> getProfile(@PathVariable String username,
-                                                              @AuthPrincipal Credentials credentials) {
-        SelfAccessGuard.requireSelf(credentials, username);
-        Trainee trainee = findByUsernameOrThrow(username, credentials);
+                                                              @AuthenticationPrincipal AuthenticatedUser caller) {
+        SelfAccessGuard.requireSelf(caller, username);
+        Trainee trainee = findByUsernameOrThrow(username);
         return ResponseEntity.ok(TraineeMapper.toProfileResponse(trainee));
     }
 
     @PutMapping("/{username}")
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Update Trainee Profile")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = ApiDescriptions.OK),
@@ -108,34 +117,33 @@ public class TraineeController {
     })
     public ResponseEntity<TraineeUpdateResponse> updateProfile(@PathVariable String username,
                                                                 @RequestBody @Valid TraineeUpdateRequest request,
-                                                                @AuthPrincipal Credentials credentials) {
-        SelfAccessGuard.requireSelf(credentials, username);
-        Trainee existing = findByUsernameOrThrow(username, credentials);
-        Trainee updated = traineeService.updateTraineeProfile(username, credentials.password(), existing.getId(),
+                                                                @AuthenticationPrincipal AuthenticatedUser caller) {
+        SelfAccessGuard.requireSelf(caller, username);
+        Trainee existing = findByUsernameOrThrow(username);
+        Trainee updated = traineeService.updateTraineeProfile(existing.getId(),
                 request.firstName(), request.lastName(), request.dateOfBirth(), request.address(), request.isActive());
         return ResponseEntity.ok(TraineeMapper.toUpdateResponse(updated));
     }
 
     @DeleteMapping("/{username}")
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Delete Trainee Profile",
             description = "Hard delete: arrastra en cascada los trainings del trainee (Nota 10).")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Perfil y trainings eliminados"),
-            @ApiResponse(responseCode = "401", description = ApiDescriptions.UNAUTHORIZED
-                    + ". Tambien lo devuelve un DELETE repetido: al ser hard delete la cuenta ya no existe "
-                    + "y sus credenciales dejan de valer"),
+            @ApiResponse(responseCode = "401", description = ApiDescriptions.UNAUTHORIZED),
             @ApiResponse(responseCode = "403", description = ApiDescriptions.FORBIDDEN),
-            @ApiResponse(responseCode = "404", description = ApiDescriptions.NOT_FOUND)
+            @ApiResponse(responseCode = "404", description = ApiDescriptions.NOT_FOUND
+                    + ". Tambien lo devuelve un DELETE repetido: al ser hard delete el perfil ya no existe")
     })
-    public ResponseEntity<Void> deleteProfile(@PathVariable String username, @AuthPrincipal Credentials credentials) {
-        SelfAccessGuard.requireSelf(credentials, username);
-        traineeService.deleteTraineeProfile(username, credentials.password());
+    public ResponseEntity<Void> deleteProfile(@PathVariable String username, @AuthenticationPrincipal AuthenticatedUser caller) {
+        SelfAccessGuard.requireSelf(caller, username);
+        traineeService.deleteTraineeProfile(username);
         return ResponseEntity.ok().build();
     }
 
     @GetMapping("/{username}/unassigned-trainers")
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Get trainers not assigned to this trainee (active only)")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = ApiDescriptions.OK),
@@ -143,14 +151,14 @@ public class TraineeController {
             @ApiResponse(responseCode = "403", description = ApiDescriptions.FORBIDDEN)
     })
     public ResponseEntity<List<TrainerSummaryResponse>> getUnassignedTrainers(
-            @PathVariable String username, @AuthPrincipal Credentials credentials) {
-        SelfAccessGuard.requireSelf(credentials, username);
-        List<Trainer> trainers = trainerService.getUnassignedTrainers(username, credentials.password());
+            @PathVariable String username, @AuthenticationPrincipal AuthenticatedUser caller) {
+        SelfAccessGuard.requireSelf(caller, username);
+        List<Trainer> trainers = trainerService.getUnassignedTrainers(username);
         return ResponseEntity.ok(trainers.stream().map(TrainerMapper::toSummary).toList());
     }
 
     @PutMapping("/{username}/trainers")
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Update Trainee's Trainer List",
             description = "Reemplaza por completo la lista de trainers asignados al trainee.")
     @ApiResponses({
@@ -163,24 +171,24 @@ public class TraineeController {
     public ResponseEntity<List<TrainerSummaryResponse>> updateTrainerList(
             @PathVariable String username,
             @RequestBody @Valid UpdateTraineeTrainersRequest request,
-            @AuthPrincipal Credentials credentials) {
-        SelfAccessGuard.requireSelf(credentials, username);
+            @AuthenticationPrincipal AuthenticatedUser caller) {
+        SelfAccessGuard.requireSelf(caller, username);
 
         List<Long> trainerIds = new ArrayList<>();
         for (TrainerRefRequest ref : request.trainersList()) {
             Trainer trainer = trainerService
-                    .findByUsername(credentials.username(), credentials.password(), ref.trainerUsername())
+                    .getTrainerByUsername(ref.trainerUsername())
                     .orElseThrow(() -> new EntityNotFoundException(
                             "No existe Trainer con username " + ref.trainerUsername()));
             trainerIds.add(trainer.getId());
         }
 
-        List<Trainer> updated = traineeService.updateTraineeTrainers(username, credentials.password(), trainerIds);
+        List<Trainer> updated = traineeService.updateTraineeTrainers(username, trainerIds);
         return ResponseEntity.ok(updated.stream().map(TrainerMapper::toSummary).toList());
     }
 
     @GetMapping("/{username}/trainings")
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Get Trainee Trainings List")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = ApiDescriptions.OK),
@@ -198,15 +206,15 @@ public class TraineeController {
             @RequestParam(required = false) String trainerName,
             @Parameter(description = "Filtro opcional: tipo de entrenamiento")
             @RequestParam(required = false) String trainingType,
-            @AuthPrincipal Credentials credentials) {
-        SelfAccessGuard.requireSelf(credentials, username);
+            @AuthenticationPrincipal AuthenticatedUser caller) {
+        SelfAccessGuard.requireSelf(caller, username);
         List<Training> trainings = trainingService.getTraineeTrainings(
-                username, credentials.password(), periodFrom, periodTo, trainerName, trainingType);
+                username, periodFrom, periodTo, trainerName, trainingType);
         return ResponseEntity.ok(trainings.stream().map(TrainingMapper::toTraineeTrainingResponse).toList());
     }
 
     @PatchMapping("/{username}/status")
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Activate/De-Activate Trainee",
             description = "No idempotente (Nota 9): pedir el estado en el que ya esta devuelve 409.")
     @ApiResponses({
@@ -219,14 +227,14 @@ public class TraineeController {
     })
     public ResponseEntity<Void> setActive(@PathVariable String username,
                                            @RequestBody @Valid ActivationRequest request,
-                                           @AuthPrincipal Credentials credentials) {
-        SelfAccessGuard.requireSelf(credentials, username);
-        traineeService.setTraineeActive(username, credentials.password(), request.isActive());
+                                           @AuthenticationPrincipal AuthenticatedUser caller) {
+        SelfAccessGuard.requireSelf(caller, username);
+        traineeService.setTraineeActive(username, request.isActive());
         return ResponseEntity.ok().build();
     }
 
-    private Trainee findByUsernameOrThrow(String username, Credentials credentials) {
-        return traineeService.getTraineeByUsername(username, credentials.password())
+    private Trainee findByUsernameOrThrow(String username) {
+        return traineeService.getTraineeByUsername(username)
                 .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
     }
 }

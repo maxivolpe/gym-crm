@@ -18,8 +18,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,13 +40,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Recorre la API REST completa contra el contexto REAL (servicios + Hibernate/H2 + filtros +
- * exception handler + springdoc), sin mocks. Verifica de punta a punta los requisitos del PDF de
- * Task_Rest (endpoints, Notas 2-19) que los tests de slice, al mockear los services, no pueden
- * probar: cascade delete, serializacion de colecciones LAZY, orden autenticacion/lookup, ausencia
- * de datos sensibles en los logs y documentacion Swagger.
+ * Recorre la API REST completa contra el contexto REAL (servicios + Hibernate/H2 + Spring Security +
+ * filtros + exception handler + springdoc), sin mocks. Verifica de punta a punta los requisitos del
+ * PDF de Task_Rest (endpoints, Notas 2-19) que los tests de slice, al mockear los services, no pueden
+ * probar: cascade delete, serializacion de colecciones LAZY, ausencia de datos sensibles en los logs y
+ * documentacion Swagger. Desde Task_Spring_Security cada request protegido lleva un JWT
+ * ({@code Authorization: Bearer ...}); las reglas propias de la seguridad (bloqueo, logout, CORS, matriz
+ * de endpoints publicos/protegidos) estan en {@code SecurityIntegrationTest}.
  *
- * <p>Usa su propia base H2 en memoria ({@code restit}) para no compartir estado con el otro
+ * <p>Usa su propia base H2 en memoria ({@code restit}) para no compartir estado con los otros
  * {@code @SpringBootTest} del proyecto (tests independientes, FIRST).</p>
  */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:restit;DB_CLOSE_DELAY=-1")
@@ -82,15 +82,10 @@ class RestApiIntegrationTest {
 
     // ------------------------------------------------------------------ helpers
 
-    private record Account(String username, String password) {
-        String basic() {
-            return RestApiIntegrationTest.basic(username, password);
+    private record Account(String username, String password, String token) {
+        String bearer() {
+            return "Bearer " + token;
         }
-    }
-
-    private static String basic(String username, String password) {
-        String raw = username + ":" + password;
-        return "Basic " + Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
     private Account registerTrainee(String firstName, String lastName) throws Exception {
@@ -98,7 +93,8 @@ class RestApiIntegrationTest {
                         .content("{\"firstName\":\"" + firstName + "\",\"lastName\":\"" + lastName + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        return new Account(JsonPath.read(body, "$.username"), JsonPath.read(body, "$.password"));
+        return new Account(JsonPath.read(body, "$.username"), JsonPath.read(body, "$.password"),
+                JsonPath.read(body, "$.token"));
     }
 
     private Account registerTrainer(String firstName, String lastName, String specialization) throws Exception {
@@ -107,7 +103,15 @@ class RestApiIntegrationTest {
                                 + "\",\"specialization\":\"" + specialization + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        return new Account(JsonPath.read(body, "$.username"), JsonPath.read(body, "$.password"));
+        return new Account(JsonPath.read(body, "$.username"), JsonPath.read(body, "$.password"),
+                JsonPath.read(body, "$.token"));
+    }
+
+    /** Una cuenta sembrada por import.sql: no se da de alta, se loguea para obtener su token. */
+    private Account seeded(String username, String password) throws Exception {
+        String body = login(username, password).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return new Account(username, password, JsonPath.read(body, "$.token"));
     }
 
     private String trainingBody(Account trainee, Account trainer, String name) {
@@ -117,7 +121,7 @@ class RestApiIntegrationTest {
     }
 
     private void addTraining(Account caller, Account trainee, Account trainer, String name) throws Exception {
-        mockMvc.perform(post("/api/trainings").header(AUTH, caller.basic()).contentType(JSON)
+        mockMvc.perform(post("/api/trainings").header(AUTH, caller.bearer()).contentType(JSON)
                         .content(trainingBody(trainee, trainer, name)))
                 .andExpect(status().isOk());
     }
@@ -161,6 +165,20 @@ class RestApiIntegrationTest {
     }
 
     @Test
+    void registrar_devuelveUsernameYPasswordGeneradosYUnTokenBearerQueYaSirve() throws Exception {
+        Account trainee = registerTrainee("Tok", "Alta");
+        Account trainer = registerTrainer("Tok", "Alta", "YOGA");
+
+        assertEquals("Tok.Alta", trainee.username());
+        assertEquals(10, trainee.password().length());
+        // El token del alta autentica sin hacer login (cada uno solo ve su propio perfil).
+        mockMvc.perform(get("/api/trainees/" + trainee.username()).header(AUTH, trainee.bearer()))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/trainers/" + trainer.username()).header(AUTH, trainer.bearer()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void registroSinApellido_devuelve400ConElDetalleDelCampo_Nota4() throws Exception {
         mockMvc.perform(post("/api/trainees").contentType(JSON).content("{\"firstName\":\"Solo\"}"))
                 .andExpect(status().isBadRequest())
@@ -182,9 +200,9 @@ class RestApiIntegrationTest {
         Account trainer = registerTrainer("Sam", "Roe", "YOGA");
         assertNotEquals(trainee.username(), trainer.username());
 
-        mockMvc.perform(get("/api/trainers/" + trainee.username()).header(AUTH, trainee.basic()))
+        mockMvc.perform(get("/api/trainers/" + trainee.username()).header(AUTH, trainee.bearer()))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(get("/api/trainees/" + trainer.username()).header(AUTH, trainer.basic()))
+        mockMvc.perform(get("/api/trainees/" + trainer.username()).header(AUTH, trainer.bearer()))
                 .andExpect(status().isNotFound());
     }
 
@@ -196,7 +214,7 @@ class RestApiIntegrationTest {
         login(a.username(), a.password()).andExpect(status().isOk());
         login(a.username(), "incorrecta").andExpect(status().isUnauthorized());
 
-        mockMvc.perform(put("/api/auth/password").contentType(JSON)
+        mockMvc.perform(put("/api/auth/password").header(AUTH, a.bearer()).contentType(JSON)
                         .content(changePasswordBody(a.username(), a.password(), "NuevaClave123")))
                 .andExpect(status().isOk());
 
@@ -204,7 +222,7 @@ class RestApiIntegrationTest {
         login(a.username(), "NuevaClave123").andExpect(status().isOk());
 
         // con el password actual incorrecto no se cambia nada
-        mockMvc.perform(put("/api/auth/password").contentType(JSON)
+        mockMvc.perform(put("/api/auth/password").header(AUTH, a.bearer()).contentType(JSON)
                         .content(changePasswordBody(a.username(), "incorrecta", "Otra123456")))
                 .andExpect(status().isUnauthorized());
         login(a.username(), "NuevaClave123").andExpect(status().isOk());
@@ -212,6 +230,8 @@ class RestApiIntegrationTest {
 
     @Test
     void loginYChangeLogin_exigenSusCamposObligatorios_Nota4() throws Exception {
+        Account a = registerTrainee("Campos", "Obligatorios");
+
         mockMvc.perform(post("/api/auth/login").contentType(JSON).content("{}")).andExpect(status().isBadRequest());
         mockMvc.perform(post("/api/auth/login").contentType(JSON)
                         .content("{\"username\":\"Ana.Lopez\"}"))
@@ -220,13 +240,13 @@ class RestApiIntegrationTest {
                         .content("{\"username\":\"Ana.Lopez\",\"password\":\"\"}"))
                 .andExpect(status().isBadRequest());
 
-        mockMvc.perform(put("/api/auth/password").contentType(JSON)
+        mockMvc.perform(put("/api/auth/password").header(AUTH, a.bearer()).contentType(JSON)
                         .content("{\"username\":\"Ana.Lopez\",\"newPassword\":\"Nueva12345\"}"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(put("/api/auth/password").contentType(JSON)
+        mockMvc.perform(put("/api/auth/password").header(AUTH, a.bearer()).contentType(JSON)
                         .content("{\"oldPassword\":\"vieja\",\"newPassword\":\"Nueva12345\"}"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(put("/api/auth/password").contentType(JSON)
+        mockMvc.perform(put("/api/auth/password").header(AUTH, a.bearer()).contentType(JSON)
                         .content("{\"username\":\"Ana.Lopez\",\"oldPassword\":\"vieja\"}"))
                 .andExpect(status().isBadRequest());
     }
@@ -236,7 +256,7 @@ class RestApiIntegrationTest {
     @Test
     void perfil_serializaIsActiveConSuNombreLiteral_Nota13() throws Exception {
         Account a = registerTrainee("Isa", "Act");
-        mockMvc.perform(get("/api/trainees/" + a.username()).header(AUTH, a.basic()))
+        mockMvc.perform(get("/api/trainees/" + a.username()).header(AUTH, a.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.isActive", is(true)))
                 .andExpect(jsonPath("$.active").doesNotExist());
@@ -244,7 +264,8 @@ class RestApiIntegrationTest {
 
     @Test
     void perfilDeTrainee_conTrainersAsignados_serializaLaColeccionLazy() throws Exception {
-        mockMvc.perform(get("/api/trainees/John.Doe").header(AUTH, basic("John.Doe", "aB3dE9fG1h")))
+        Account john = seeded("John.Doe", "aB3dE9fG1h");
+        mockMvc.perform(get("/api/trainees/John.Doe").header(AUTH, john.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.trainersList[*].trainerUsername", hasItem("Mike.Smith")))
                 .andExpect(jsonPath("$.trainersList[0].trainerSpecialization").exists());
@@ -252,7 +273,8 @@ class RestApiIntegrationTest {
 
     @Test
     void perfilDeTrainer_conTraineesAsignados_serializaLaColeccionLazy() throws Exception {
-        mockMvc.perform(get("/api/trainers/Mike.Smith").header(AUTH, basic("Mike.Smith", "kL9wE2rT5y")))
+        Account mike = seeded("Mike.Smith", "kL9wE2rT5y");
+        mockMvc.perform(get("/api/trainers/Mike.Smith").header(AUTH, mike.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.traineesList[*].traineeUsername", hasItem("John.Doe")))
                 .andExpect(jsonPath("$.specialization", is("FITNESS")));
@@ -264,12 +286,12 @@ class RestApiIntegrationTest {
         String body = "{\"username\":\"otro.usuario\",\"firstName\":\"Put\",\"lastName\":\"Idem\","
                 + "\"dateOfBirth\":\"1990-01-01\",\"address\":\"Calle 1\",\"isActive\":true}";
 
-        String first = mockMvc.perform(put("/api/trainees/" + a.username()).header(AUTH, a.basic())
+        String first = mockMvc.perform(put("/api/trainees/" + a.username()).header(AUTH, a.bearer())
                         .contentType(JSON).content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username", is(a.username())))
                 .andReturn().getResponse().getContentAsString();
-        String second = mockMvc.perform(put("/api/trainees/" + a.username()).header(AUTH, a.basic())
+        String second = mockMvc.perform(put("/api/trainees/" + a.username()).header(AUTH, a.bearer())
                         .contentType(JSON).content(body))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
@@ -280,7 +302,7 @@ class RestApiIntegrationTest {
     @Test
     void putDePerfilDeTrainer_laEspecialidadEsSoloLectura() throws Exception {
         Account trainer = registerTrainer("Esp", "Fija", "YOGA");
-        mockMvc.perform(put("/api/trainers/" + trainer.username()).header(AUTH, trainer.basic())
+        mockMvc.perform(put("/api/trainers/" + trainer.username()).header(AUTH, trainer.bearer())
                         .contentType(JSON)
                         .content("{\"firstName\":\"Esp\",\"lastName\":\"Fija\",\"specialization\":\"CARDIO\",\"isActive\":true}"))
                 .andExpect(status().isOk())
@@ -294,36 +316,36 @@ class RestApiIntegrationTest {
         Account trainee = registerTrainee("Del", "Cascada");
         Account trainer = registerTrainer("Cas", "Trainer", "ZUMBA");
         addTraining(trainee, trainee, trainer, "A borrar");
-        mockMvc.perform(get("/api/trainers/" + trainer.username() + "/trainings").header(AUTH, trainer.basic()))
+        mockMvc.perform(get("/api/trainers/" + trainer.username() + "/trainings").header(AUTH, trainer.bearer()))
                 .andExpect(jsonPath("$", hasSize(1)));
 
-        mockMvc.perform(delete("/api/trainees/" + trainee.username()).header(AUTH, trainee.basic()))
+        mockMvc.perform(delete("/api/trainees/" + trainee.username()).header(AUTH, trainee.bearer()))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(get("/api/trainers/" + trainer.username() + "/trainings").header(AUTH, trainer.basic()))
+        mockMvc.perform(get("/api/trainers/" + trainer.username() + "/trainings").header(AUTH, trainer.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
-        // hard delete: la cuenta ya no existe, ni siquiera puede autenticarse
+        // hard delete: la cuenta ya no existe, ni siquiera puede loguearse
         login(trainee.username(), trainee.password()).andExpect(status().isUnauthorized());
     }
 
     @Test
-    void deleteRepetido_devuelve401PorqueLaCuentaYaNoExiste_yNoDejaAveriguarQueUsernamesExisten() throws Exception {
+    void deleteRepetido_devuelve404_yUnTerceroNoPuedeAveriguarQueUsernamesExisten() throws Exception {
         Account borrado = registerTrainee("Del", "Dos");
         Account otro = registerTrainee("Del", "Otro");
 
-        mockMvc.perform(delete("/api/trainees/" + borrado.username()).header(AUTH, borrado.basic()))
+        mockMvc.perform(delete("/api/trainees/" + borrado.username()).header(AUTH, borrado.bearer()))
                 .andExpect(status().isOk());
-        // Hard delete (Nota 10): las credenciales desaparecen con la cuenta, asi que el DELETE repetido
-        // ya no autentica. Devolver 404 exigiria mirar el path ANTES de autenticar y regalaria a
-        // cualquiera la lista de usernames existentes. El estado del servidor no cambia: sigue siendo idempotente.
-        mockMvc.perform(delete("/api/trainees/" + borrado.username()).header(AUTH, borrado.basic()))
-                .andExpect(status().isUnauthorized());
+        // Hard delete (Nota 10): el perfil ya no existe. El token del dueno sigue vigente hasta su
+        // expiracion, asi que el segundo DELETE llega al servicio y responde 404. No hay oraculo de
+        // enumeracion: el path siempre es el del propio usuario (si no, 403), exista o no el de otro.
+        mockMvc.perform(delete("/api/trainees/" + borrado.username()).header(AUTH, borrado.bearer()))
+                .andExpect(status().isNotFound());
 
         // otro usuario autenticado recibe lo mismo (403) exista o no el username del path
-        mockMvc.perform(get("/api/trainees/" + borrado.username()).header(AUTH, otro.basic()))
+        mockMvc.perform(get("/api/trainees/" + borrado.username()).header(AUTH, otro.bearer()))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/trainees/" + otro.username()).header(AUTH, otro.basic()))
+        mockMvc.perform(get("/api/trainees/" + otro.username()).header(AUTH, otro.bearer()))
                 .andExpect(status().isOk());
     }
 
@@ -335,29 +357,29 @@ class RestApiIntegrationTest {
         Account trainer = registerTrainer("Lis", "Trainer", "YOGA");
 
         mockMvc.perform(get("/api/trainees/" + trainee.username() + "/unassigned-trainers")
-                        .header(AUTH, trainee.basic()))
+                        .header(AUTH, trainee.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].trainerUsername", hasItem(trainer.username())));
 
         String assign = "{\"trainersList\":[{\"trainerUsername\":\"" + trainer.username() + "\"}]}";
         String first = mockMvc.perform(put("/api/trainees/" + trainee.username() + "/trainers")
-                        .header(AUTH, trainee.basic()).contentType(JSON).content(assign))
+                        .header(AUTH, trainee.bearer()).contentType(JSON).content(assign))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].trainerUsername", is(trainer.username())))
                 .andReturn().getResponse().getContentAsString();
         String second = mockMvc.perform(put("/api/trainees/" + trainee.username() + "/trainers")
-                        .header(AUTH, trainee.basic()).contentType(JSON).content(assign))
+                        .header(AUTH, trainee.bearer()).contentType(JSON).content(assign))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertEquals(first, second, "PUT debe ser idempotente");
 
         mockMvc.perform(get("/api/trainees/" + trainee.username() + "/unassigned-trainers")
-                        .header(AUTH, trainee.basic()))
+                        .header(AUTH, trainee.bearer()))
                 .andExpect(jsonPath("$[*].trainerUsername", org.hamcrest.Matchers.not(hasItem(trainer.username()))));
 
         // PUT reemplaza la coleccion: mandar [] tiene que poder desasignar a todos
         mockMvc.perform(put("/api/trainees/" + trainee.username() + "/trainers")
-                        .header(AUTH, trainee.basic()).contentType(JSON).content("{\"trainersList\":[]}"))
+                        .header(AUTH, trainee.bearer()).contentType(JSON).content("{\"trainersList\":[]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
     }
@@ -366,7 +388,7 @@ class RestApiIntegrationTest {
     void actualizarLaListaDeTrainers_sinElCampoObligatorio_devuelve400() throws Exception {
         Account trainee = registerTrainee("Sin", "Lista");
         mockMvc.perform(put("/api/trainees/" + trainee.username() + "/trainers")
-                        .header(AUTH, trainee.basic()).contentType(JSON).content("{}"))
+                        .header(AUTH, trainee.bearer()).contentType(JSON).content("{}"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -378,7 +400,7 @@ class RestApiIntegrationTest {
         Account trainer = registerTrainer("Tra", "Iner", "YOGA");
         addTraining(trainee, trainee, trainer, "Sesion 1");
 
-        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.basic()))
+        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].trainingName", is("Sesion 1")))
@@ -386,14 +408,14 @@ class RestApiIntegrationTest {
                 .andExpect(jsonPath("$[0].trainingDuration", is(45)))
                 .andExpect(jsonPath("$[0].trainingDate", is("2026-03-01")))
                 .andExpect(jsonPath("$[0].trainerName", is("Tra Iner")));
-        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.basic())
+        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.bearer())
                         .param("trainingType", "FITNESS"))
                 .andExpect(jsonPath("$", hasSize(0)));
-        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.basic())
+        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.bearer())
                         .param("periodFrom", "2026-03-01").param("periodTo", "2026-03-31"))
                 .andExpect(jsonPath("$", hasSize(1)));
 
-        mockMvc.perform(get("/api/trainers/" + trainer.username() + "/trainings").header(AUTH, trainer.basic()))
+        mockMvc.perform(get("/api/trainers/" + trainer.username() + "/trainings").header(AUTH, trainer.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].traineeName", is("Tra Inee")));
@@ -405,15 +427,15 @@ class RestApiIntegrationTest {
         Account trainer = registerTrainer("Par", "Dos", "YOGA");
         Account tercero = registerTrainee("Ter", "Cero");
 
-        mockMvc.perform(post("/api/trainings").header(AUTH, tercero.basic()).contentType(JSON)
+        mockMvc.perform(post("/api/trainings").header(AUTH, tercero.bearer()).contentType(JSON)
                         .content(trainingBody(trainee, trainer, "Ajena")))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.basic()))
+        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.bearer()))
                 .andExpect(jsonPath("$", hasSize(0)));
 
         addTraining(trainer, trainee, trainer, "Lo agenda el trainer");
         addTraining(trainee, trainee, trainer, "Lo agenda el trainee");
-        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.basic()))
+        mockMvc.perform(get("/api/trainees/" + trainee.username() + "/trainings").header(AUTH, trainee.bearer()))
                 .andExpect(jsonPath("$", hasSize(2)));
     }
 
@@ -426,8 +448,9 @@ class RestApiIntegrationTest {
 
     @Test
     void noHayUpdateNiDeleteDeTrainingsPorRest_Nota6() throws Exception {
-        mockMvc.perform(put("/api/trainings")).andExpect(status().isMethodNotAllowed());
-        mockMvc.perform(delete("/api/trainings/1")).andExpect(status().is4xxClientError());
+        Account a = registerTrainee("Sin", "Update");
+        mockMvc.perform(put("/api/trainings").header(AUTH, a.bearer())).andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(delete("/api/trainings/1").header(AUTH, a.bearer())).andExpect(status().is4xxClientError());
     }
 
     // ------------------------------------------------ 15-16 + Nota 9: activar/desactivar
@@ -438,7 +461,7 @@ class RestApiIntegrationTest {
         Account trainer = registerTrainer("Tog", "Trainer", "CARDIO");
         for (var entry : Map.of("trainees", trainee, "trainers", trainer).entrySet()) {
             String url = "/api/" + entry.getKey() + "/" + entry.getValue().username() + "/status";
-            String auth = entry.getValue().basic();
+            String auth = entry.getValue().bearer();
             mockMvc.perform(patch(url).header(AUTH, auth).contentType(JSON).content("{\"isActive\":false}"))
                     .andExpect(status().isOk());
             mockMvc.perform(patch(url).header(AUTH, auth).contentType(JSON).content("{\"isActive\":false}"))
@@ -452,24 +475,38 @@ class RestApiIntegrationTest {
         }
     }
 
+    @Test
+    void unaCuentaDesactivada_puedeSeguirLogueandose_paraPoderReactivarse() throws Exception {
+        Account a = registerTrainee("Des", "Activada");
+        mockMvc.perform(patch("/api/trainees/" + a.username() + "/status").header(AUTH, a.bearer())
+                        .contentType(JSON).content("{\"isActive\":false}"))
+                .andExpect(status().isOk());
+
+        // Modelo self-service: solo ella misma puede reactivarse, asi que desactivarla no puede cerrarle el login.
+        Account again = seeded(a.username(), a.password());
+        mockMvc.perform(patch("/api/trainees/" + a.username() + "/status").header(AUTH, again.bearer())
+                        .contentType(JSON).content("{\"isActive\":true}"))
+                .andExpect(status().isOk());
+    }
+
     // ------------------------------------------------ 17 + Nota 14: catalogo constante
 
     @Test
     void trainingTypes_devuelveElCatalogo_ySoloSePuedeLeer_Nota14() throws Exception {
         Account a = registerTrainee("Cat", "Alogo");
-        mockMvc.perform(get("/api/training-types").header(AUTH, a.basic()))
+        mockMvc.perform(get("/api/training-types").header(AUTH, a.bearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(6)))
                 .andExpect(jsonPath("$[0].trainingType").exists())
                 .andExpect(jsonPath("$[0].trainingTypeId").exists());
-        mockMvc.perform(post("/api/training-types").header(AUTH, a.basic()).contentType(JSON).content("{}"))
+        mockMvc.perform(post("/api/training-types").header(AUTH, a.bearer()).contentType(JSON).content("{}"))
                 .andExpect(status().isMethodNotAllowed());
     }
 
     // ------------------------------------------------ Nota 3: autenticacion antes de ejecutar
 
     @Test
-    void todosLosEndpointsProtegidos_rechazanUnRequestSinCredenciales_Nota3() throws Exception {
+    void todosLosEndpointsProtegidos_rechazanUnRequestSinToken_Nota3() throws Exception {
         mockMvc.perform(get("/api/trainees/John.Doe")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/trainers/Mike.Smith")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/training-types")).andExpect(status().isUnauthorized());
@@ -481,28 +518,31 @@ class RestApiIntegrationTest {
     }
 
     @Test
-    void conPasswordIncorrecta_ningunEndpointEjecutaNada_yNoSePuedeOperarSobreOtroPerfil() throws Exception {
-        mockMvc.perform(delete("/api/trainees/John.Doe").header(AUTH, basic("John.Doe", "incorrecta")))
+    void conUnTokenInvalido_ningunEndpointEjecutaNada_yNoSePuedeOperarSobreOtroPerfil() throws Exception {
+        Account john = seeded("John.Doe", "aB3dE9fG1h");
+        Account mike = seeded("Mike.Smith", "kL9wE2rT5y");
+
+        mockMvc.perform(delete("/api/trainees/John.Doe").header(AUTH, "Bearer " + john.token() + "x"))
                 .andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/api/trainees/John.Doe").header(AUTH, basic("Mike.Smith", "kL9wE2rT5y")))
+        mockMvc.perform(get("/api/trainees/John.Doe").header(AUTH, mike.bearer()))
                 .andExpect(status().isForbidden());
         // el trainee sigue existiendo
-        mockMvc.perform(get("/api/trainees/John.Doe").header(AUTH, basic("John.Doe", "aB3dE9fG1h")))
+        mockMvc.perform(get("/api/trainees/John.Doe").header(AUTH, john.bearer()))
                 .andExpect(status().isOk());
     }
 
     @Test
-    void alAsignarTrainers_lasCredencialesSeVerificanAntesDeResolverReferencias() throws Exception {
-        // Cuenta inexistente + trainer inexistente. Si el lookup del trainer corriera antes de
-        // autenticar, la respuesta seria 404 y cualquiera sin credenciales podria enumerar trainers.
-        mockMvc.perform(put("/api/trainees/fantasma/trainers").header(AUTH, basic("fantasma", "x"))
+    void alAsignarTrainers_laAutenticacionVaAntesQueResolverReferencias() throws Exception {
+        // Sin token valido la respuesta es 401 aunque el trainer no exista: si el lookup corriera antes
+        // de autenticar, la respuesta seria 404 y cualquiera sin credenciales podria enumerar trainers.
+        mockMvc.perform(put("/api/trainees/fantasma/trainers").header(AUTH, "Bearer token-falso")
                         .contentType(JSON).content("{\"trainersList\":[{\"trainerUsername\":\"No.Existe\"}]}"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void alAgendarUnTraining_lasCredencialesSeVerificanAntesDeResolverReferencias() throws Exception {
-        mockMvc.perform(post("/api/trainings").header(AUTH, basic("fantasma", "x")).contentType(JSON)
+    void alAgendarUnTraining_laAutenticacionVaAntesQueResolverReferencias() throws Exception {
+        mockMvc.perform(post("/api/trainings").header(AUTH, "Bearer token-falso").contentType(JSON)
                         .content("{\"traineeUsername\":\"No.Existe\",\"trainerUsername\":\"Tampoco.Existe\","
                                 + "\"trainingName\":\"x\",\"trainingDate\":\"2026-03-01\",\"trainingDuration\":30}"))
                 .andExpect(status().isUnauthorized());
@@ -513,15 +553,21 @@ class RestApiIntegrationTest {
     @Test
     void erroresDeSpringMvc_seTraducenAProblemDetailSinRomper() throws Exception {
         Account a = registerTrainee("Err", "Mvc");
-        mockMvc.perform(get("/api/trainees/" + a.username() + "/trainings").header(AUTH, a.basic())
+        mockMvc.perform(get("/api/trainees/" + a.username() + "/trainings").header(AUTH, a.bearer())
                         .param("periodFrom", "no-es-fecha"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(get("/api/auth/login")).andExpect(status().isMethodNotAllowed());
-        mockMvc.perform(get("/api/no-existe")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/auth/login").header(AUTH, a.bearer())).andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(get("/api/no-existe").header(AUTH, a.bearer())).andExpect(status().isNotFound());
         mockMvc.perform(post("/api/trainees").contentType(MediaType.TEXT_PLAIN).content("x"))
                 .andExpect(status().isUnsupportedMediaType());
         mockMvc.perform(post("/api/trainees").contentType(JSON).content("{malformado"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void unaRutaInexistenteSinToken_respondeLoMismoQueUnaProtegida_401_sinRevelarQueRutasExisten() throws Exception {
+        mockMvc.perform(get("/api/no-existe")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/trainees/John.Doe")).andExpect(status().isUnauthorized());
     }
 
     // ------------------------------------------------ Nota 17: logging
@@ -542,7 +588,7 @@ class RestApiIntegrationTest {
     void elLogPorRequestIncluyeEndpointRequestYRespuesta_Nota17_2() throws Exception {
         Account a = registerTrainee("Log", "Detalle");
         mockMvc.perform(get("/api/trainees/" + a.username() + "/trainings?trainingType=YOGA")
-                .header(AUTH, a.basic())).andExpect(status().isOk());
+                .header(AUTH, a.bearer())).andExpect(status().isOk());
 
         String perRequest = logs.list.stream()
                 .filter(e -> e.getLoggerName().endsWith("RequestResponseLoggingFilter"))
@@ -555,22 +601,26 @@ class RestApiIntegrationTest {
     }
 
     @Test
-    void ningunPasswordApareceEnLosLogs_alRegistrarLoguearseYCambiarlo() throws Exception {
+    void ningunPasswordNiTokenApareceEnLosLogs_alRegistrarLoguearseYCambiarlo() throws Exception {
         Account a = registerTrainee("Log", "Seguro");
-        // el login lleva el password en el query string (asi lo pide el PDF): no puede llegar al log
-        login(a.username(), a.password()).andExpect(status().isOk());
-        mockMvc.perform(get("/api/trainees/" + a.username()).header(AUTH, a.basic())).andExpect(status().isOk());
-        mockMvc.perform(put("/api/auth/password").contentType(JSON)
+        Account again = seeded(a.username(), a.password());
+        mockMvc.perform(get("/api/trainees/" + a.username()).header(AUTH, again.bearer())).andExpect(status().isOk());
+        mockMvc.perform(put("/api/auth/password").header(AUTH, again.bearer()).contentType(JSON)
                         .content(changePasswordBody(a.username(), a.password(), "NuevaClave123")))
                 .andExpect(status().isOk());
 
         assertNoSeLogueo(a.password());
         assertNoSeLogueo("NuevaClave123");
+        // El token es una credencial: ni el del alta, ni el del login, ni la firma de ninguno de los dos.
+        assertNoSeLogueo(a.token());
+        assertNoSeLogueo(again.token());
+        assertNoSeLogueo("eyJ");
     }
 
     @Test
     void unJsonMalformadoQueContieneUnPassword_noSeFiltraAlLog() throws Exception {
-        mockMvc.perform(put("/api/auth/password").contentType(JSON)
+        Account a = registerTrainee("Json", "Malo");
+        mockMvc.perform(put("/api/auth/password").header(AUTH, a.bearer()).contentType(JSON)
                         .content("{\"username\":\"x\",\"oldPassword\":\"y\",\"newPassword\": s3cretoMalformado}"))
                 .andExpect(status().isBadRequest());
 
@@ -580,13 +630,14 @@ class RestApiIntegrationTest {
     // ------------------------------------------------ Nota 19: Swagger
 
     @Test
-    void swagger_documentaLos17Endpoints_conSusCodigosDeRespuesta_ySinExponerCredentials() throws Exception {
+    void swagger_documentaLos17EndpointsMasElLogout_conSusCodigosDeRespuesta_ySinExponerElPrincipal() throws Exception {
         String docs = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
         Map<String, Map<String, Object>> paths = JsonPath.read(docs, "$.paths");
         int operations = paths.values().stream().mapToInt(Map::size).sum();
-        assertEquals(17, operations, "el PDF pide 17 endpoints");
+        assertEquals(18, operations, "los 17 endpoints del PDF de REST + el logout de Spring Security");
+        assertTrue(paths.containsKey("/api/auth/logout"), "el logout (que atiende un filtro, no un controller) tiene que figurar");
 
         Map<String, Object> getProfile = JsonPath.read(docs, "$.paths['/api/trainees/{username}'].get.responses");
         assertTrue(getProfile.keySet().containsAll(Set.of("200", "401", "403", "404")),
@@ -595,18 +646,30 @@ class RestApiIntegrationTest {
         assertTrue(patch.containsKey("409"), "PATCH activar/desactivar deberia documentar el 409");
 
         List<String> params = JsonPath.read(docs, "$.paths['/api/trainees/{username}'].get.parameters[*].name");
-        assertEquals(List.of("username"), params, "Credentials (viene del header) no es un parametro de la API");
-        assertFalse(docs.contains("\"Credentials\""));
-        assertTrue(docs.contains("\"basicAuth\""));
+        assertEquals(List.of("username"), params, "el usuario autenticado (viene del token) no es un parametro de la API");
+        assertFalse(docs.contains("\"AuthenticatedUser\""));
+        assertTrue(docs.contains("\"bearerAuth\""), "el esquema de seguridad es Bearer JWT");
+        assertFalse(docs.contains("\"basicAuth\""));
+        assertEquals("bearer", JsonPath.read(docs, "$.components.securitySchemes.bearerAuth.scheme"));
+        assertEquals("JWT", JsonPath.read(docs, "$.components.securitySchemes.bearerAuth.bearerFormat"));
 
         // Login: username y password van en el body de un POST (fix pedido por el mentor), nunca
-        // como query params ni en una cabecera.
+        // como query params ni en una cabecera; y es publico (sin candado).
         Map<String, Object> loginOperation = JsonPath.read(docs, "$.paths['/api/auth/login'].post");
         assertFalse(loginOperation.containsKey("parameters"), "login no deberia tener query params");
-        assertFalse(loginOperation.containsKey("security"), "login no usa la cabecera Authorization");
+        assertFalse(loginOperation.containsKey("security"), "login es publico: no pide token");
+        Map<String, Object> loginResponses = JsonPath.read(docs, "$.paths['/api/auth/login'].post.responses");
+        assertTrue(loginResponses.keySet().containsAll(Set.of("200", "400", "401", "429")), "el 429 es el bloqueo por fuerza bruta");
         Map<String, Object> loginRequestFields = JsonPath.read(docs, "$.components.schemas.LoginRequest.properties");
         assertEquals(Set.of("username", "password"), loginRequestFields.keySet());
+        Map<String, Object> loginResponseFields = JsonPath.read(docs, "$.components.schemas.LoginResponse.properties");
+        assertEquals(Set.of("token", "tokenType", "expiresIn"), loginResponseFields.keySet());
+        Map<String, Object> registrationFields = JsonPath.read(docs, "$.components.schemas.RegistrationResponse.properties");
+        assertEquals(Set.of("username", "password", "token"), registrationFields.keySet(), "el alta devuelve un token Bearer");
+
         Map<String, Object> addTraining = JsonPath.read(docs, "$.paths['/api/trainings'].post.responses");
         assertTrue(addTraining.containsKey("403"), "Add Training documenta el 403 de la regla trainee/trainer");
+        Object logoutSecurity = JsonPath.read(docs, "$.paths['/api/auth/logout'].post.security");
+        assertNotNull(logoutSecurity, "el logout exige el token Bearer");
     }
 }

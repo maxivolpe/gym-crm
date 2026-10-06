@@ -6,7 +6,7 @@ de persistencia real con Hibernate/JPA sobre H2 en memoria.
 ## Esquema
 
 ```
-users (id PK, first_name, last_name, username UNIQUE, password, is_active)
+users (id PK, first_name, last_name, username UNIQUE, password [hash BCrypt], is_active)
   |1                                   |1
   |1                                   |1
 trainees (id PK, date_of_birth,      trainers (id PK, user_id FK->users UNIQUE,
@@ -41,21 +41,22 @@ training_types (id PK, training_type_name UNIQUE)   -- catalogo constante (Nota 
   El DAO no maneja transacciones.
 - **Validacion** (Nota 3): `com.gymcrm.util.Validations` (guardas de campos obligatorios) al inicio
   de cada create/update, mas `nullable = false` en las columnas como respaldo.
-- **Autenticacion** (Nota 2): `AuthenticationService.authenticate(username, password)` es la
-  primera linea de todo metodo que no sea alta de perfil. Todos los metodos protegidos reciben
-  `username`/`password`, que ademas identifican al propio usuario sobre el que se opera.
+- **Autenticacion** (Nota 2): en este modulo `AuthenticationService.authenticate(username, password)` era la
+  primera linea de todo metodo que no fuera alta de perfil. **Desde Task_Spring_Security eso ya no es asi**:
+  la autenticacion la resuelve la cadena de filtros de Spring Security (JWT) antes de llegar a los services,
+  que no reciben credenciales; el password se guarda hasheado (BCrypt). Ver el README, seccion Seguridad.
 
 ## Requerimientos -> metodos
 
 | # | Requerimiento | Metodo |
 |---|---|---|
 | 1 / 2 | Crear perfil Trainer / Trainee | `Trainer/TraineeService.create*Profile` |
-| 3 / 4 | Match usuario/contraseña | `AuthenticationService.authenticate` |
-| 5 / 6 | Seleccionar perfil por username | `get*ByUsername(username, password)` |
+| 3 / 4 | Match usuario/contraseña | `AuthenticationService.login` (emite el JWT) |
+| 5 / 6 | Seleccionar perfil por username | `get*ByUsername(username)` |
 | 7 / 8 | Cambio de password | `AuthenticationService.changePassword` |
 | 9 / 10 | Actualizar perfil | `update*Profile` |
-| 11 / 12 | Activar/desactivar (no idempotente) | `set*Active(username, password, boolean)` |
-| 13 | Borrar Trainee por username | `TraineeService.deleteTraineeProfile(username, password)` |
+| 11 / 12 | Activar/desactivar (no idempotente) | `set*Active(username, boolean)` |
+| 13 | Borrar Trainee por username | `TraineeService.deleteTraineeProfile(username)` |
 | 14 / 15 | Trainings por criterios | `TrainingService.get*Trainings(...)` -> `TrainingDao.findBy*Criteria` |
 | 16 | Agregar training (y asociar el trainer) | `TrainingService.createTraining` |
 | 17 | Trainers no asignados a un trainee | `TrainerService.getUnassignedTrainers` |
@@ -66,7 +67,7 @@ training_types (id PK, training_type_name UNIQUE)   -- catalogo constante (Nota 
 `application.properties`: H2 en memoria, `ddl-auto=create-drop`. El esquema lo deriva Hibernate de
 las `@Entity`; `import.sql` siembra el catalogo `training_types` y datos de ejemplo. El eco del SQL
 (`show-sql`) estaba encendido en este modulo; desde el modulo REST esta apagado porque imprimia las
-filas de `import.sql` (con los passwords de demo) al arrancar; para verlo:
+filas de `import.sql` al arrancar; para verlo:
 `--logging.level.org.hibernate.SQL=DEBUG`.
 
 ## Tests

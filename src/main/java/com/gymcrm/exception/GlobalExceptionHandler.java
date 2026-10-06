@@ -3,7 +3,6 @@ package com.gymcrm.exception;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -45,6 +44,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return respond(HttpStatus.UNAUTHORIZED, ex.getMessage());
     }
 
+    /**
+     * 429 + {@code Retry-After}: el protector de fuerza bruta bloqueo al usuario. Se usa 429 y no 401/403
+     * porque la identidad ni se llego a evaluar: es el limite de intentos lo que rechaza el request, y
+     * el cliente necesita saber cuanto esperar.
+     */
+    @ExceptionHandler(AccountLockedException.class)
+    public ResponseEntity<ProblemDetail> handleAccountLocked(AccountLockedException ex) {
+        log.warn("Request rechazado (429): {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.retryAfterSeconds()))
+                .body(ProblemDetails.of(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage()));
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ProblemDetail> handleAccessDenied(AccessDeniedException ex) {
         return respond(HttpStatus.FORBIDDEN, ex.getMessage());
@@ -73,10 +85,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex) {
         log.error("Error inesperado sin mapear a un tipo especifico", ex);
-        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
-                HttpStatus.INTERNAL_SERVER_ERROR, "Ocurrio un error inesperado");
-        withTransactionId(pd);
-        return ResponseEntity.internalServerError().body(pd);
+        return ResponseEntity.internalServerError()
+                .body(ProblemDetails.of(HttpStatus.INTERNAL_SERVER_ERROR, "Ocurrio un error inesperado"));
     }
 
     /** Enriquece el 400 de Bean Validation (Nota 4) con el detalle de que campo fallo. */
@@ -96,7 +106,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
             HttpStatusCode statusCode, WebRequest request) {
         if (body instanceof ProblemDetail problemDetail) {
-            withTransactionId(problemDetail);
+            ProblemDetails.withTransactionId(problemDetail);
         }
         if (statusCode.is5xxServerError()) {
             log.error("Error de Spring MVC sin mapear especificamente", ex);
@@ -111,15 +121,6 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private ResponseEntity<ProblemDetail> respond(HttpStatus status, String message) {
         log.warn("Request rechazado ({}): {}", status.value(), message);
-        ProblemDetail pd = ProblemDetail.forStatusAndDetail(status, message);
-        withTransactionId(pd);
-        return ResponseEntity.status(status).body(pd);
-    }
-
-    private static void withTransactionId(ProblemDetail problemDetail) {
-        String transactionId = MDC.get("transactionId");
-        if (transactionId != null) {
-            problemDetail.setProperty("transactionId", transactionId);
-        }
+        return ResponseEntity.status(status).body(ProblemDetails.of(status, message));
     }
 }

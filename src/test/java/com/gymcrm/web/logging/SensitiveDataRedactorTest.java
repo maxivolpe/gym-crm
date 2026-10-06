@@ -27,6 +27,16 @@ class SensitiveDataRedactorTest {
     }
 
     @Test
+    void redactJson_enmascaraElTokenJwt_deLaRespuestaDelLoginYDelAlta() {
+        String result = SensitiveDataRedactor.redactJson(
+                "{\"username\":\"Ana.Lopez\",\"password\":\"secreto\",\"token\":\"eyJhbGciOiJIUzI1NiJ9.payload.firma\"}");
+
+        assertTrue(result.contains("\"token\":\"***\""));
+        assertFalse(result.contains("eyJ"));
+        assertFalse(result.contains("secreto"));
+    }
+
+    @Test
     void redactJson_camposAnidados_tambienSeEnmascaran() {
         String result = SensitiveDataRedactor.redactJson(
                 "{\"user\":{\"username\":\"Ana.Lopez\",\"password\":\"secreto\"}}");
@@ -59,6 +69,11 @@ class SensitiveDataRedactorTest {
                 "periodFrom=2026-01-01&password=secreto&trainerName=Ana&NewPassword=otra");
 
         assertEquals("periodFrom=2026-01-01&password=***&trainerName=Ana&NewPassword=***", result);
+    }
+
+    @Test
+    void redactQueryString_tambienEnmascaraUnTokenEnLaUrl() {
+        assertEquals("a=1&token=***", SensitiveDataRedactor.redactQueryString("a=1&token=eyJabc.def.ghi"));
     }
 
     @Test

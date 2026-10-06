@@ -7,6 +7,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * La demo de consola es opt-in: con {@code gymcrm.console-demo=true} tiene que correr completa
@@ -29,6 +30,6 @@ class ConsoleRunnerTest {
         assertEquals(1, context.getBeansOfType(ConsoleRunner.class).size());
 
         // La demo da de alta a Laura.Perez y en el paso "cambio de password" la deja en nuevaPass99.
-        assertEquals("Laura.Perez", gymFacade.authenticate("Laura.Perez", "nuevaPass99").getUsername());
+        assertNotNull(gymFacade.login("Laura.Perez", "nuevaPass99").value());
     }
 }

@@ -4,10 +4,12 @@ import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 
+import java.time.Duration;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +31,16 @@ class GlobalExceptionHandlerTest {
 
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals("Credenciales invalidas", response.getBody().getDetail());
+    }
+
+    @Test
+    void handleAccountLocked_devuelve429ConRetryAfterEnSegundosRedondeadosHaciaArriba() {
+        ResponseEntity<ProblemDetail> response = handler.handleAccountLocked(
+                new AccountLockedException("bloqueado", Duration.ofSeconds(269, 400_000_000)));
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, response.getStatusCode());
+        assertEquals("270", response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
+        assertEquals("bloqueado", response.getBody().getDetail());
     }
 
     @Test

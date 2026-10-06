@@ -36,6 +36,11 @@ public class User {
     @Column(nullable = false, unique = true)
     private String username;
 
+    /**
+     * Hash BCrypt del password ({@code $2a$10$...}, 60 caracteres, con la sal aleatoria embebida), NUNCA
+     * el password en texto plano. Lo escribe {@code UserFactory} al crear la cuenta y
+     * {@code AuthenticationServiceImpl.changePassword} al cambiarla; no hay forma de recuperar el original.
+     */
     @Column(nullable = false)
     private String password;
 

@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.search.Search;
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
@@ -12,9 +13,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
-
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -162,10 +160,13 @@ class ActuatorIntegrationTest {
     @Test
     void crearUnTraining_registraSuDuracionEnElTimer() throws Exception {
         long antes = trainingCreations();
-        String basic = "Basic " + Base64.getEncoder().encodeToString(
-                (SEEDED_TRAINEE + ":" + SEEDED_TRAINEE_PASSWORD).getBytes(StandardCharsets.UTF_8));
+        String loginBody = mockMvc.perform(post("/api/auth/login").contentType(JSON)
+                        .content("{\"username\":\"" + SEEDED_TRAINEE + "\",\"password\":\"" + SEEDED_TRAINEE_PASSWORD + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String bearer = "Bearer " + JsonPath.read(loginBody, "$.token");
 
-        mockMvc.perform(post("/api/trainings").header("Authorization", basic).contentType(JSON)
+        mockMvc.perform(post("/api/trainings").header("Authorization", bearer).contentType(JSON)
                         .content("{\"traineeUsername\":\"" + SEEDED_TRAINEE + "\",\"trainerUsername\":\""
                                 + SEEDED_TRAINER + "\",\"trainingName\":\"Metricas\","
                                 + "\"trainingDate\":\"2026-10-01\",\"trainingDuration\":30}"))

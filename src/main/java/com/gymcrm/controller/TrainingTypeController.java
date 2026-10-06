@@ -3,8 +3,7 @@ package com.gymcrm.controller;
 import com.gymcrm.dto.trainingtype.TrainingTypeResponse;
 import com.gymcrm.mapper.TrainingTypeMapper;
 import com.gymcrm.service.TrainingTypeService;
-import com.gymcrm.web.security.AuthPrincipal;
-import com.gymcrm.web.security.Credentials;
+import com.gymcrm.config.OpenApiConfig;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -30,15 +29,15 @@ public class TrainingTypeController {
     }
 
     @GetMapping
-    @SecurityRequirement(name = "basicAuth")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @Operation(summary = "Get training types", description = "Lista el catalogo completo de tipos de entrenamiento.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = ApiDescriptions.OK),
             @ApiResponse(responseCode = "401", description = ApiDescriptions.UNAUTHORIZED)
     })
-    public ResponseEntity<List<TrainingTypeResponse>> getTrainingTypes(@AuthPrincipal Credentials credentials) {
+    public ResponseEntity<List<TrainingTypeResponse>> getTrainingTypes() {
         List<TrainingTypeResponse> response = trainingTypeService
-                .getAllTrainingTypes(credentials.username(), credentials.password())
+                .getAllTrainingTypes()
                 .stream()
                 .map(TrainingTypeMapper::toResponse)
                 .toList();

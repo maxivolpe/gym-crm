@@ -20,7 +20,9 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
  * defecto y solo corre con {@code --gymcrm.console-demo=true}.</p>
  *
  * <p>{@link ConfigurationPropertiesScan} registra los records {@code @ConfigurationProperties} del
- * paquete (hoy {@link com.gymcrm.actuator.health.DatabaseHealthProperties}).</p>
+ * paquete: los umbrales del health ({@link com.gymcrm.actuator.health.DatabaseHealthProperties}) y la
+ * configuracion de seguridad ({@link com.gymcrm.security.jwt.JwtProperties},
+ * {@link com.gymcrm.security.bruteforce.LoginAttemptProperties}, {@link com.gymcrm.security.CorsProperties}).</p>
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan

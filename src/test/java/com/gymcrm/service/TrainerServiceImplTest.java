@@ -5,11 +5,9 @@ import com.gymcrm.dao.TrainingTypeDao;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.TrainingType;
 import com.gymcrm.domain.User;
-import com.gymcrm.exception.AuthenticationException;
 import com.gymcrm.exception.ConflictException;
 import com.gymcrm.exception.EntityNotFoundException;
 import com.gymcrm.exception.ValidationException;
-import com.gymcrm.util.CredentialsGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -34,35 +33,35 @@ class TrainerServiceImplTest {
     @Mock
     private TrainingTypeDao trainingTypeDao;
     @Mock
-    private CredentialsGenerator credentialsGenerator;
-    @Mock
-    private AuthenticationService authenticationService;
+    private UserFactory userFactory;
 
     private TrainerServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new TrainerServiceImpl(trainerDao, trainingTypeDao, credentialsGenerator, authenticationService);
+        service = new TrainerServiceImpl(trainerDao, trainingTypeDao, userFactory);
     }
 
     private Trainer trainerWith(Long id, boolean active) {
-        Trainer t = new Trainer(new User("Carlos", "Diaz", "Carlos.Diaz", "pw", active),
+        Trainer t = new Trainer(new User("Carlos", "Diaz", "Carlos.Diaz", "hash", active),
                 new TrainingType("FITNESS"));
         t.setId(id);
         return t;
     }
 
     @Test
-    void createTrainerProfile_generaCredencialesYDelegaEnElDao() {
+    void createTrainerProfile_creaElUserConElHashYDevuelveElPasswordEnClaroUnaSolaVez() {
+        User newUser = new User("Carlos", "Diaz", "Carlos.Diaz", "$2a$10$hashDelPassword", true);
         when(trainingTypeDao.findByName("FITNESS")).thenReturn(Optional.of(new TrainingType("FITNESS")));
-        when(credentialsGenerator.generateUsername("Carlos", "Diaz")).thenReturn("Carlos.Diaz");
-        when(credentialsGenerator.generatePassword()).thenReturn("gener4tedPw");
+        when(userFactory.newUser("Carlos", "Diaz")).thenReturn(new Registered<>(newUser, "gener4tedPw"));
         when(trainerDao.create(any(Trainer.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        Trainer result = service.createTrainerProfile("Carlos", "Diaz", "FITNESS");
+        Registered<Trainer> result = service.createTrainerProfile("Carlos", "Diaz", "FITNESS");
 
-        assertEquals("Carlos.Diaz", result.getUser().getUsername());
-        assertEquals("FITNESS", result.getSpecialization().getName());
+        assertEquals("Carlos.Diaz", result.profile().getUser().getUsername());
+        assertEquals("FITNESS", result.profile().getSpecialization().getName());
+        assertEquals("$2a$10$hashDelPassword", result.profile().getUser().getPassword());
+        assertEquals("gener4tedPw", result.rawPassword());
     }
 
     @Test
@@ -74,21 +73,29 @@ class TrainerServiceImplTest {
     }
 
     @Test
+    void createTrainerProfile_conEspecialidadDesconocida_lanzaEntityNotFoundYNoCreaCredenciales() {
+        when(trainingTypeDao.findByName("NOPE")).thenReturn(Optional.empty());
+
+        assertThrows(EntityNotFoundException.class, () -> service.createTrainerProfile("Carlos", "Diaz", "NOPE"));
+
+        verify(userFactory, never()).newUser(any(), any());
+        verify(trainerDao, never()).create(any());
+    }
+
+    @Test
     void updateTrainerProfile_siExiste_actualizaCamposPeroNoTocaCredenciales() {
         Trainer existing = new Trainer(
-                new User("Carlos", "Diaz", "Carlos.Diaz", "originalPw", true),
+                new User("Carlos", "Diaz", "Carlos.Diaz", "hashOriginal", true),
                 new TrainingType("FITNESS"));
         existing.setId(1L);
         when(trainerDao.findById(1L)).thenReturn(Optional.of(existing));
         when(trainingTypeDao.findByName("YOGA")).thenReturn(Optional.of(new TrainingType("YOGA")));
         when(trainerDao.update(any(Trainer.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        Trainer updated = service.updateTrainerProfile("Carlos.Diaz", "originalPw", 1L,
-                "Carlos", "Diaz", "YOGA", false);
+        Trainer updated = service.updateTrainerProfile(1L, "Carlos", "Diaz", "YOGA", false);
 
         assertEquals("YOGA", updated.getSpecialization().getName());
-        assertEquals("originalPw", updated.getUser().getPassword());
-        verify(authenticationService).authenticate("Carlos.Diaz", "originalPw");
+        assertEquals("hashOriginal", updated.getUser().getPassword());
     }
 
     @Test
@@ -96,18 +103,15 @@ class TrainerServiceImplTest {
         when(trainerDao.findById(99L)).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class, () ->
-                service.updateTrainerProfile("u", "p", 99L, "Carlos", "Diaz", "YOGA", true));
+                service.updateTrainerProfile(99L, "Carlos", "Diaz", "YOGA", true));
 
         verify(trainerDao, never()).update(any());
     }
 
     @Test
-    void updateTrainerProfile_sinAutenticacion_abortaAntesDeTocarElDao() {
-        when(authenticationService.authenticate("u", "bad"))
-                .thenThrow(new AuthenticationException("Credenciales invalidas"));
-
-        assertThrows(AuthenticationException.class, () ->
-                service.updateTrainerProfile("u", "bad", 1L, "Carlos", "Diaz", "YOGA", true));
+    void updateTrainerProfile_sinCamposObligatorios_lanzaValidationException() {
+        assertThrows(ValidationException.class, () -> service.updateTrainerProfile(null, "Carlos", "Diaz", "YOGA", true));
+        assertThrows(ValidationException.class, () -> service.updateTrainerProfile(1L, "", "Diaz", "YOGA", true));
 
         verify(trainerDao, never()).findById(any());
     }
@@ -116,60 +120,47 @@ class TrainerServiceImplTest {
     void setTrainerActive_alMismoEstado_lanzaConflictException_noIdempotente() {
         when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainerWith(1L, false)));
 
-        assertThrows(ConflictException.class, () ->
-                service.setTrainerActive("Carlos.Diaz", "pw", false));
+        assertThrows(ConflictException.class, () -> service.setTrainerActive("Carlos.Diaz", false));
     }
 
     @Test
     void setTrainerActive_cambiaDeEstado() {
-        when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainerWith(1L, false)));
+        Trainer trainer = trainerWith(1L, false);
+        when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainer));
 
-        service.setTrainerActive("Carlos.Diaz", "pw", true);
+        service.setTrainerActive("Carlos.Diaz", true);
+
+        assertTrue(trainer.getUser().isActive());
     }
 
     @Test
-    void getTrainerByUsername_autenticaYDevuelveElPropioPerfil() {
+    void setTrainerActive_siNoExiste_lanzaEntityNotFound() {
+        when(trainerDao.findByUsername("Nadie")).thenReturn(Optional.empty());
+
+        assertThrows(EntityNotFoundException.class, () -> service.setTrainerActive("Nadie", true));
+    }
+
+    @Test
+    void getTrainerByUsername_devuelveElPerfil() {
         Trainer trainer = trainerWith(1L, true);
         when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainer));
 
-        assertEquals(Optional.of(trainer), service.getTrainerByUsername("Carlos.Diaz", "pw"));
-        verify(authenticationService).authenticate("Carlos.Diaz", "pw");
+        assertEquals(Optional.of(trainer), service.getTrainerByUsername("Carlos.Diaz"));
     }
 
     @Test
-    void findByUsername_autenticaAlQueLlamaYDevuelveElTrainerObjetivo() {
-        Trainer trainer = trainerWith(1L, true);
-        when(trainerDao.findByUsername("Carlos.Diaz")).thenReturn(Optional.of(trainer));
-
-        assertEquals(Optional.of(trainer), service.findByUsername("Ana.Lopez", "pw", "Carlos.Diaz"));
-        verify(authenticationService).authenticate("Ana.Lopez", "pw");
-    }
-
-    @Test
-    void findByUsername_sinAutenticacion_abortaAntesDeConsultarElDao() {
-        when(authenticationService.authenticate("x", "mala"))
-                .thenThrow(new AuthenticationException("Credenciales invalidas"));
-
-        assertThrows(AuthenticationException.class, () -> service.findByUsername("x", "mala", "Carlos.Diaz"));
-
-        verify(trainerDao, never()).findByUsername(any());
-    }
-
-    @Test
-    void getAllTrainers_autenticaYDelegaEnElDao() {
+    void getAllTrainers_delegaEnElDao() {
         List<Trainer> all = List.of(new Trainer(), new Trainer());
         when(trainerDao.findAll()).thenReturn(all);
 
-        assertEquals(all, service.getAllTrainers("u", "p"));
-        verify(authenticationService).authenticate("u", "p");
+        assertEquals(all, service.getAllTrainers());
     }
 
     @Test
-    void getUnassignedTrainers_autenticaYDelegaEnElDao() {
+    void getUnassignedTrainers_delegaEnElDao() {
         List<Trainer> unassigned = List.of(trainerWith(1L, true));
         when(trainerDao.findNotAssignedToTrainee("Ana.Lopez")).thenReturn(unassigned);
 
-        assertEquals(unassigned, service.getUnassignedTrainers("Ana.Lopez", "pw"));
-        verify(authenticationService).authenticate("Ana.Lopez", "pw");
+        assertEquals(unassigned, service.getUnassignedTrainers("Ana.Lopez"));
     }
 }

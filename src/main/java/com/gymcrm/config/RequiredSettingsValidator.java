@@ -11,14 +11,16 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Corta el arranque con un mensaje claro si la configuracion de la base usa variables de entorno
- * que no estan definidas (dev/stg/prod leen DB_PASSWORD, y stg/prod tambien DB_HOST y DB_USERNAME).
+ * Corta el arranque con un mensaje claro si la configuracion usa variables de entorno que no estan
+ * definidas: dev/stg/prod leen {@code DB_PASSWORD} y {@code JWT_SECRET}, y stg/prod tambien
+ * {@code DB_HOST} y {@code DB_USERNAME}.
  *
- * <p>Sin esto la app tampoco arrancaria, pero por un camino confuso y peor: el Binder de Spring Boot
- * deja los placeholders sin resolver como texto literal, asi que intentaria conectarse al host
- * {@code ${DB_HOST}} ({@code UnknownHostException}) o le mandaria a PostgreSQL el password
- * {@code ${DB_PASSWORD}} ({@code password authentication failed}). {@link Environment#getProperty}
- * en cambio es estricto con los placeholders, y es lo que se usa aca.</p>
+ * <p>Sin esto la app tampoco arrancaria bien, pero por un camino confuso y peor: el Binder de Spring
+ * Boot deja los placeholders sin resolver como texto literal, asi que intentaria conectarse al host
+ * {@code ${DB_HOST}} ({@code UnknownHostException}), le mandaria a PostgreSQL el password
+ * {@code ${DB_PASSWORD}}, o firmaria los JWT con la clave literal {@code ${JWT_SECRET}} (un secreto
+ * publico). {@link Environment#getProperty} en cambio es estricto con los placeholders, y es lo que se
+ * usa aca.</p>
  *
  * <p>Es un {@link BeanFactoryPostProcessor} para correr antes de que se cree cualquier bean, incluido
  * el DataSource: con datos incompletos nunca se llega a abrir una conexion. Spring lo instancia
@@ -26,10 +28,11 @@ import java.util.List;
  * {@link EnvironmentAware}. El mensaje nombra las variables que faltan, nunca valores.</p>
  */
 @Component
-public class DataSourceSettingsValidator implements BeanFactoryPostProcessor, EnvironmentAware {
+public class RequiredSettingsValidator implements BeanFactoryPostProcessor, EnvironmentAware {
 
-    static final List<String> DATASOURCE_PROPERTIES = List.of(
-            "spring.datasource.url", "spring.datasource.username", "spring.datasource.password");
+    static final List<String> REQUIRED_PROPERTIES = List.of(
+            "spring.datasource.url", "spring.datasource.username", "spring.datasource.password",
+            "gymcrm.security.jwt.secret");
 
     private Environment environment;
 
@@ -41,7 +44,7 @@ public class DataSourceSettingsValidator implements BeanFactoryPostProcessor, En
     @Override
     public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
         List<String> problems = new ArrayList<>();
-        for (String property : DATASOURCE_PROPERTIES) {
+        for (String property : REQUIRED_PROPERTIES) {
             try {
                 environment.getProperty(property);
             } catch (IllegalArgumentException unresolvedPlaceholder) {
@@ -49,7 +52,7 @@ public class DataSourceSettingsValidator implements BeanFactoryPostProcessor, En
             }
         }
         if (!problems.isEmpty()) {
-            throw new IllegalStateException("Configuracion de base de datos incompleta para el perfil "
+            throw new IllegalStateException("Configuracion incompleta para el perfil "
                     + Arrays.toString(environment.getActiveProfiles()) + ". Definir las variables de entorno "
                     + "que faltan (ver README, 'Perfiles y entornos'): " + String.join("; ", problems));
         }

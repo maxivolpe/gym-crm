@@ -12,16 +12,13 @@ import java.util.List;
 public class TrainingTypeServiceImpl implements TrainingTypeService {
 
     private final TrainingTypeDao trainingTypeDao;
-    private final AuthenticationService authenticationService;
 
-    public TrainingTypeServiceImpl(TrainingTypeDao trainingTypeDao, AuthenticationService authenticationService) {
+    public TrainingTypeServiceImpl(TrainingTypeDao trainingTypeDao) {
         this.trainingTypeDao = trainingTypeDao;
-        this.authenticationService = authenticationService;
     }
 
     @Override
-    public List<TrainingType> getAllTrainingTypes(String username, String password) {
-        authenticationService.authenticate(username, password);
+    public List<TrainingType> getAllTrainingTypes() {
         return trainingTypeDao.findAll();
     }
 }

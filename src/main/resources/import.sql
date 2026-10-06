@@ -9,17 +9,21 @@ insert into training_types (id, training_type_name) values (4, 'STRETCHING');
 insert into training_types (id, training_type_name) values (5, 'RESISTANCE');
 insert into training_types (id, training_type_name) values (6, 'CARDIO');
 
+-- Los passwords de los usuarios de demo estan guardados como hash BCrypt (con su sal embebida), igual
+-- que los de cualquier usuario creado por la API: la columna nunca contiene un password en texto plano.
+-- Los passwords para loguearse con ellos estan en el README (seccion "Usuarios de demo").
+
 -- Usuarios + perfiles de trainee
-insert into users (id, first_name, last_name, username, password, is_active) values (1, 'John', 'Doe', 'John.Doe', 'aB3dE9fG1h', true);
-insert into users (id, first_name, last_name, username, password, is_active) values (2, 'Alice', 'Wong', 'Alice.Wong', 'xT7pQ2mN8s', true);
-insert into users (id, first_name, last_name, username, password, is_active) values (3, 'Mark', 'Lopez', 'Mark.Lopez', 'qW9eR2tY6u', true);
+insert into users (id, first_name, last_name, username, password, is_active) values (1, 'John', 'Doe', 'John.Doe', '$2a$10$.ms/66vk5kx5nnzsmtGmQOT66eDOZ1Gcb887zOT9PMcWUSdV.UN7W', true);
+insert into users (id, first_name, last_name, username, password, is_active) values (2, 'Alice', 'Wong', 'Alice.Wong', '$2a$10$aeH62QZnyglWWQGnePuYM.Vcd970Uw78pwQ05KYhZhdXh7zeYuQEu', true);
+insert into users (id, first_name, last_name, username, password, is_active) values (3, 'Mark', 'Lopez', 'Mark.Lopez', '$2a$10$3VujXac86puwrE7OMa5CGuHOMd4f12ieptKjz2hQj.t/WFM9QBtaG', true);
 insert into trainees (id, date_of_birth, address, user_id) values (1, '1995-05-10', '123 Main St', 1);
 insert into trainees (id, date_of_birth, address, user_id) values (2, '1998-08-22', '456 Oak Ave', 2);
 insert into trainees (id, date_of_birth, address, user_id) values (3, '2000-11-02', '789 Pine Rd', 3);
 
 -- Usuarios + perfiles de trainer
-insert into users (id, first_name, last_name, username, password, is_active) values (4, 'Mike', 'Smith', 'Mike.Smith', 'kL9wE2rT5y', true);
-insert into users (id, first_name, last_name, username, password, is_active) values (5, 'Sara', 'Connor', 'Sara.Connor', 'pO4iU7yH2j', true);
+insert into users (id, first_name, last_name, username, password, is_active) values (4, 'Mike', 'Smith', 'Mike.Smith', '$2a$10$U5ZPfXkZY3AFXSG74nBJxO195fS968EeOyk6//So3h.HvH2J//tzy', true);
+insert into users (id, first_name, last_name, username, password, is_active) values (5, 'Sara', 'Connor', 'Sara.Connor', '$2a$10$hEUmK.8.02xcHkGwdY2pDufaxRfJxPKJl9x..mYa7djsIfEQQp2M.', true);
 insert into trainers (id, specialization_id, user_id) values (1, 1, 4);
 insert into trainers (id, specialization_id, user_id) values (2, 2, 5);
 

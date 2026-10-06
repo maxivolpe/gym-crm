@@ -11,8 +11,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -20,31 +18,19 @@ class TrainingTypeServiceImplTest {
 
     @Mock
     private TrainingTypeDao trainingTypeDao;
-    @Mock
-    private AuthenticationService authenticationService;
 
     private TrainingTypeServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new TrainingTypeServiceImpl(trainingTypeDao, authenticationService);
+        service = new TrainingTypeServiceImpl(trainingTypeDao);
     }
 
     @Test
-    void getAllTrainingTypes_autenticaYDelegaEnElDao() {
+    void getAllTrainingTypes_delegaEnElDao() {
         List<TrainingType> catalog = List.of(new TrainingType("YOGA"), new TrainingType("FITNESS"));
         when(trainingTypeDao.findAll()).thenReturn(catalog);
 
-        assertEquals(catalog, service.getAllTrainingTypes("u", "p"));
-        verify(authenticationService).authenticate("u", "p");
-    }
-
-    @Test
-    void getAllTrainingTypes_sinAutenticacion_propagaLaExcepcionYNoLlegaAlDao() {
-        when(authenticationService.authenticate("u", "bad"))
-                .thenThrow(new com.gymcrm.exception.AuthenticationException("Credenciales invalidas"));
-
-        assertThrows(com.gymcrm.exception.AuthenticationException.class, () ->
-                service.getAllTrainingTypes("u", "bad"));
+        assertEquals(catalog, service.getAllTrainingTypes());
     }
 }

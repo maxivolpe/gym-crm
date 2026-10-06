@@ -10,8 +10,6 @@ import com.gymcrm.domain.Trainee;
 import com.gymcrm.domain.Trainer;
 import com.gymcrm.domain.User;
 import com.gymcrm.exception.EntityNotFoundException;
-import com.gymcrm.exception.ValidationException;
-import com.gymcrm.util.CredentialsGenerator;
 import com.gymcrm.util.Validations;
 import io.micrometer.core.annotation.Counted;
 import org.slf4j.Logger;
@@ -28,8 +26,8 @@ import java.util.Set;
 
 /**
  * Logica de negocio para Trainee. {@code @Transactional} a nivel de clase (Nota 15); lecturas
- * {@code readOnly}. Salvo el alta, todos los metodos empiezan autenticando (Nota 2) y los
- * create/update validan campos obligatorios con {@link Validations} (Nota 3).
+ * {@code readOnly}. Los create/update validan campos obligatorios con {@link Validations} (Nota 3).
+ * La autenticacion ya no se hace aca: la resuelve Spring Security antes de llegar al controller.
  */
 @Service
 @Transactional
@@ -39,16 +37,12 @@ public class TraineeServiceImpl implements TraineeService {
 
     private final TraineeDao traineeDao;
     private final TrainerDao trainerDao;
-    private final CredentialsGenerator credentialsGenerator;
-    private final AuthenticationService authenticationService;
+    private final UserFactory userFactory;
 
-    public TraineeServiceImpl(TraineeDao traineeDao, TrainerDao trainerDao,
-                              CredentialsGenerator credentialsGenerator,
-                              AuthenticationService authenticationService) {
+    public TraineeServiceImpl(TraineeDao traineeDao, TrainerDao trainerDao, UserFactory userFactory) {
         this.traineeDao = traineeDao;
         this.trainerDao = trainerDao;
-        this.credentialsGenerator = credentialsGenerator;
-        this.authenticationService = authenticationService;
+        this.userFactory = userFactory;
     }
 
     @Override
@@ -57,28 +51,22 @@ public class TraineeServiceImpl implements TraineeService {
     @EnableExecutionTimeLogging
     @Counted(value = MetricNames.REGISTRATIONS, description = MetricNames.REGISTRATIONS_DESCRIPTION,
             extraTags = {MetricNames.TAG_TYPE, MetricNames.TRAINEE})
-    public Trainee createTraineeProfile(String firstName, String lastName, LocalDate dateOfBirth, String address) {
+    public Registered<Trainee> createTraineeProfile(String firstName, String lastName, LocalDate dateOfBirth,
+                                                    String address) {
         Validations.requireText(firstName, "firstName");
         Validations.requireText(lastName, "lastName");
 
-        String username = credentialsGenerator.generateUsername(firstName, lastName);
-        String password = credentialsGenerator.generatePassword();
-        User user = new User(firstName, lastName, username, password, true);
-        Trainee trainee = new Trainee(user, dateOfBirth, address);
-        Trainee created = traineeDao.create(trainee);
-        log.info("Perfil de trainee creado para {} {} (username={})", firstName, lastName, username);
-        return created;
+        Registered<User> newUser = userFactory.newUser(firstName, lastName);
+        Trainee created = traineeDao.create(new Trainee(newUser.profile(), dateOfBirth, address));
+        log.info("Perfil de trainee creado para {} {} (username={})", firstName, lastName,
+                newUser.profile().getUsername());
+        return new Registered<>(created, newUser.rawPassword());
     }
 
     @Override
-    // Sin @EnableArgumentLogging: este metodo recibe el password en texto plano (username, password)
-    // para autenticar, y LoggingAspect loguea los argumentos tal cual via Arrays.toString(...) sin
-    // conocer nombres de parametro (a proposito, ver LoggingAspect). Anotarlo filtraria el password
-    // real al log a nivel INFO. createTraineeProfile (sin credenciales) sigue demostrando este aspecto.
     @EnableExecutionTimeLogging
-    public Trainee updateTraineeProfile(String username, String password, Long id, String firstName,
-                                         String lastName, LocalDate dateOfBirth, String address, boolean active) {
-        authenticationService.authenticate(username, password);
+    public Trainee updateTraineeProfile(Long id, String firstName, String lastName, LocalDate dateOfBirth,
+                                        String address, boolean active) {
         Validations.requireNotNull(id, "id");
         Validations.requireText(firstName, "firstName");
         Validations.requireText(lastName, "lastName");
@@ -101,10 +89,8 @@ public class TraineeServiceImpl implements TraineeService {
     }
 
     @Override
-    public void setTraineeActive(String username, String password, boolean active) {
-        authenticationService.authenticate(username, password);
-        Trainee trainee = traineeDao.findByUsername(username)
-                .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
+    public void setTraineeActive(String username, boolean active) {
+        Trainee trainee = findOrThrow(username);
 
         // No idempotente (Nota 9): la regla (y su ConflictException/409) vive en User, compartida con Trainer.
         trainee.getUser().changeActiveStatus(active);
@@ -112,44 +98,31 @@ public class TraineeServiceImpl implements TraineeService {
     }
 
     @Override
-    public void deleteTraineeProfile(String username, String password) {
-        authenticationService.authenticate(username, password);
-        Trainee trainee = traineeDao.findByUsername(username)
-                .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
+    public void deleteTraineeProfile(String username) {
+        Trainee trainee = findOrThrow(username);
         traineeDao.delete(trainee.getId());
         log.info("Perfil de trainee eliminado: username={}", username);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<Trainee> getTraineeByUsername(String username, String password) {
-        authenticationService.authenticate(username, password);
+    public Optional<Trainee> getTraineeByUsername(String username) {
         return traineeDao.findByUsername(username);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<Trainee> findByUsername(String username, String password, String targetUsername) {
-        authenticationService.authenticate(username, password);
-        return traineeDao.findByUsername(targetUsername);
     }
 
     @Override
     @EnableReturnValueLogging
     @EnableExecutionTimeLogging
     @Transactional(readOnly = true)
-    public List<Trainee> getAllTrainees(String username, String password) {
-        authenticationService.authenticate(username, password);
+    public List<Trainee> getAllTrainees() {
         return traineeDao.findAll();
     }
 
     @Override
-    public List<Trainer> updateTraineeTrainers(String username, String password, List<Long> trainerIds) {
-        authenticationService.authenticate(username, password);
+    public List<Trainer> updateTraineeTrainers(String username, List<Long> trainerIds) {
         Validations.requireNotNull(trainerIds, "trainerIds");
 
-        Trainee trainee = traineeDao.findByUsername(username)
-                .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
+        Trainee trainee = findOrThrow(username);
 
         Set<Trainer> nuevos = new HashSet<>();
         for (Long trainerId : trainerIds) {
@@ -164,5 +137,10 @@ public class TraineeServiceImpl implements TraineeService {
         trainee.getTrainers().addAll(nuevos);
         log.info("Lista de trainers del trainee username={} actualizada a {} entradas", username, nuevos.size());
         return new ArrayList<>(trainee.getTrainers());
+    }
+
+    private Trainee findOrThrow(String username) {
+        return traineeDao.findByUsername(username)
+                .orElseThrow(() -> new EntityNotFoundException("No existe Trainee con username " + username));
     }
 }
