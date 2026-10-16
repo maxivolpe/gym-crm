@@ -4,9 +4,13 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <!-- Spring Boot como "parent": hereda el BOM que fija las versiones de Spring, SLF4J/Logback,
-         JUnit, Mockito, etc., y deja preconfigurados los plugins de compilacion, test y empaquetado.
-         Antes esas versiones se listaban a mano en <properties>; ahora las gestiona Boot. -->
+    <!-- POM PADRE de la plataforma (Task_Microservices). Hace dos cosas, y solo esas dos:
+         1) HEREDAR configuracion comun (version de Java, versiones de librerias fuera del BOM de Boot,
+            regla de cobertura): cada version se declara UNA vez aca y los servicios no la repiten.
+         2) AGREGAR los modulos, para construir todo con un solo `mvn verify` desde la raiz.
+         No contiene codigo ni dependencias: los servicios NO comparten clases (ni DTOs ni entidades),
+         se hablan solo por HTTP. Asi cada uno se puede construir, probar y desplegar por separado
+         (`mvn -pl gym-crm -am verify`). -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
@@ -15,14 +19,19 @@
     </parent>
 
     <groupId>com.gymcrm</groupId>
-    <artifactId>gym-crm</artifactId>
+    <artifactId>gym-platform</artifactId>
     <version>1.0-SNAPSHOT</version>
-    <packaging>jar</packaging>
+    <packaging>pom</packaging>
 
-    <name>Gym CRM - Spring Boot</name>
-    <description>Gym CRM sobre Spring Boot: API REST, persistencia JPA, aspectos de logging via
-        Spring AOP, Actuator (health indicators y metricas Prometheus) y perfiles por entorno.</description>
+    <name>Gym Platform</name>
+    <description>Plataforma Gym CRM: el monolito original (gym-crm) y los microservicios que se le
+        suman (Task_Microservices).</description>
 
+    <modules>
+        <module>discovery-server</module>
+        <module>trainer-workload-service</module>
+        <module>gym-crm</module>
+    </modules>
     <properties>
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -30,215 +39,130 @@
         <!-- El BOM de Spring Boot 3.4.1 fija Mockito 5.14.2 / Byte Buddy 1.15.11, y esa version
              de Byte Buddy no soporta JDK 25+. Se sube a versiones que si (y son, ademas, las que
              ya usaba este proyecto antes de la conversion a Boot). Asi los tests con @Mock
-             funcionan tanto en JDK 21 como en JDK 26. -->
+             funcionan tanto en JDK 21 como en JDK 26. Aplica a TODOS los modulos. -->
         <mockito.version>5.23.0</mockito.version>
         <byte-buddy.version>1.17.7</byte-buddy.version>
 
-        <!-- JWT (Task_Spring_Security). Fuera del BOM de Boot, por eso la version va pineada aca. -->
+        <!-- Librerias fuera del BOM de Boot: la version se fija una sola vez, aca. -->
         <jjwt.version>0.13.0</jjwt.version>
+        <springdoc.version>2.7.0</springdoc.version>
+
+        <!-- Spring Cloud (Eureka, circuit breaker, load balancer). Cada "release train" de Spring
+             Cloud es compatible con UNA linea de Spring Boot: la 2024.0.x es la de Boot 3.4.x (la de
+             este proyecto). Cambiar de Boot obliga a cambiar este numero. -->
+        <spring-cloud.version>2024.0.3</spring-cloud.version>
+
+        <!-- Circuit breaker (Task_Microservices, punto 6). Se usa Resilience4j directamente, sin la capa de
+             abstraccion de Spring Cloud: asi la configuracion (que cuenta como falla, cuando se abre) es
+             explicita y testeable, y no depende de lo que autoconfigure otra libreria. -->
+        <resilience4j.version>2.3.0</resilience4j.version>
     </properties>
 
-    <dependencies>
-        <!-- Nucleo de Spring Boot: contenedor IoC + inyeccion de dependencias + logging
-             (SLF4J + Logback vienen transitivos). Reemplaza a spring-context + slf4j-api +
-             logback-classic que se declaraban sueltos. -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter</artifactId>
-        </dependency>
+    <!-- dependencyManagement FIJA versiones pero no agrega nada al classpath: cada modulo declara
+         las dependencias que realmente usa, sin version. -->
+    <dependencyManagement>
+        <dependencies>
+            <!-- BOM de Spring Cloud: fija la version de TODAS sus librerias (Eureka, load balancer,
+                 circuit breaker...) para que sean compatibles entre si; los modulos las declaran sin
+                 version. "import" incorpora ese BOM sin heredar de el (ya heredamos de Boot). -->
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
 
-        <!-- LA dependencia que pide la consigna del modulo de AOP. Trae spring-aop + aspectjweaver
-             y, por la autoconfiguracion de Boot (AopAutoConfiguration), habilita
-             @EnableAspectJAutoProxy solo: no hay que anotarlo a mano. Es lo que permite que
-             LoggingAspect intercepte los metodos marcados con las anotaciones. -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-aop</artifactId>
-        </dependency>
+            <!-- JWT (Bearer token). jjwt se reparte en tres jars: la API se usa al compilar; la
+                 implementacion y el soporte de Jackson solo hacen falta en runtime. -->
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-api</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-impl</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-jackson</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
 
-        <!-- LA dependencia que pide la consigna de este modulo (Task_Hibernate). Trae Hibernate
-             (el proveedor JPA), jakarta.persistence-api, spring-orm, spring-tx y el pool HikariCP.
-             Por la autoconfiguracion de Boot (DataSourceAutoConfiguration + HibernateJpaAutoConfiguration)
-             quedan listos sin XML: el DataSource, el EntityManagerFactory, un JpaTransactionManager
-             y el soporte de @Transactional por anotacion (Nota 15 del enunciado). Sobre esta base se
-             reescriben los DAO en memoria para que hablen con la BD via EntityManager (Fase 2). -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-        </dependency>
+            <!-- Resilience4j: el circuit breaker y su integracion con las metricas de Micrometer. -->
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-circuitbreaker</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-micrometer</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
 
-        <!-- DBMS elegido (Nota 16: "Configure Hibernate for work with DBMS that you choose").
-             H2 en memoria: no requiere instalacion ni servidor, nace y muere con la app, y es el
-             mismo motor que usaran los tests de persistencia (@DataJpaTest). Scope runtime: solo
-             hace falta el driver al ejecutar, no al compilar. La version la fija el BOM de Boot. -->
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-
-        <!-- Testing: JUnit 5 + Mockito + AssertJ + spring-test + utilidades de test de Boot,
-             en un solo starter con versiones alineadas. Reemplaza junit-jupiter,
-             junit-platform-launcher, mockito-core, mockito-junit-jupiter y spring-test sueltos. -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-
-        <!-- LA dependencia de este modulo (Task_Rest): expone Tomcat embebido + Spring MVC
-             (@RestController, DispatcherServlet, HttpMessageConverter/Jackson) para levantar la
-             API REST sobre los services ya existentes. -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
-        </dependency>
-
-        <!-- Bean Validation (Hibernate Validator) para las anotaciones @NotBlank/@NotNull en los
-             DTO de request (Nota 4: "Implement required validation for each endpoint"). -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-validation</artifactId>
-        </dependency>
-
-        <!-- Documentacion de la API (Nota 19). Swagger 2 real (Springfox) es incompatible con
-             Boot 3 (nunca migro de javax a jakarta y perdio el shim de AntPathMatcher del que
-             dependia); springdoc-openapi es el reemplazo vigente: usa las mismas anotaciones
-             "Swagger" (paquete io.swagger.v3.oas.annotations, artifact swagger-annotations-jakarta)
-             pero describiendo OpenAPI 3, con una Swagger UI real en /swagger-ui.html. Version
-             pineada porque queda fuera del BOM de Boot. -->
-        <dependency>
-            <groupId>org.springdoc</groupId>
-            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-            <version>2.7.0</version>
-        </dependency>
-
-        <!-- LA dependencia de este modulo (Task_Spring_Boot, punto 2): Actuator expone /actuator/health
-             (con los health indicators propios de com.gymcrm.actuator.health), /actuator/info y
-             /actuator/metrics, y trae Micrometer, la fachada de metricas sobre la que se registran
-             las metricas propias (@Counted/@Timed y el MeterBinder de usuarios activos). -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-actuator</artifactId>
-        </dependency>
-
-        <!-- Punto 2.b: registro de Micrometer que publica las metricas en el formato de texto de
-             Prometheus en /actuator/prometheus (el endpoint que scrapea monitoring/prometheus.yml).
-             Sin este jar Actuator solo tiene el registro en memoria y el endpoint no existe.
-             Version gestionada por el BOM de Boot. -->
-        <dependency>
-            <groupId>io.micrometer</groupId>
-            <artifactId>micrometer-registry-prometheus</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-
-        <!-- Punto 3 / Nota 2: dev, stg y prod usan PostgreSQL (local sigue en H2 en memoria). Scope
-             runtime: el codigo habla JPA, solo hace falta el driver al ejecutar. Version del BOM. -->
-        <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-
-        <!-- LA dependencia de este modulo (Task_Spring_Security): Spring Security (cadena de filtros,
-             AuthenticationManager/DaoAuthenticationProvider, PasswordEncoder con BCrypt, CORS y
-             logout). Con ella en el classpath Boot protege TODO por defecto; SecurityConfig define las
-             reglas propias (stateless + JWT) y reemplaza los defaults de sesion y formulario. -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-security</artifactId>
-        </dependency>
-
-        <!-- JWT (Bearer token). jjwt se reparte en tres jars: la API se usa al compilar; la
-             implementacion y el soporte de Jackson solo hacen falta en runtime. -->
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-api</artifactId>
-            <version>${jjwt.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-impl</artifactId>
-            <version>${jjwt.version}</version>
-            <scope>runtime</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-jackson</artifactId>
-            <version>${jjwt.version}</version>
-            <scope>runtime</scope>
-        </dependency>
-
-        <!-- Utilidades de test de Spring Security (authentication(...), csrf()) para MockMvc. -->
-        <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
+            <!-- Documentacion de la API (Swagger / OpenAPI 3). Ver el comentario en gym-crm/pom.xml
+                 sobre por que springdoc y no Springfox. -->
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <build>
-        <plugins>
-            <!-- Empaqueta un jar ejecutable y habilita `mvn spring-boot:run` para la demo.
-                 build-info genera META-INF/build-info.properties: /actuator/info muestra con eso el
-                 artefacto, la version y la hora del build que esta corriendo. -->
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>build-info</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
-
-            <!-- JaCoCo: se mantiene del proyecto original. Version pineada (el parent de Boot 3.4.1
-                 no la gestiona); el reporte y el chequeo de 80% de lineas quedan igual
-                 (haltOnFailure=false: avisa pero no rompe el build). -->
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-                <version>0.8.15</version>
-                <executions>
-                    <execution>
-                        <id>prepare-agent</id>
-                        <goals>
-                            <goal>prepare-agent</goal>
-                        </goals>
-                    </execution>
-                    <execution>
-                        <id>report</id>
-                        <phase>test</phase>
-                        <goals>
-                            <goal>report</goal>
-                        </goals>
-                    </execution>
-                    <execution>
-                        <id>check</id>
-                        <phase>test</phase>
-                        <goals>
-                            <goal>check</goal>
-                        </goals>
-                        <configuration>
-                            <rules>
-                                <rule>
-                                    <element>BUNDLE</element>
-                                    <limits>
-                                        <limit>
-                                            <counter>LINE</counter>
-                                            <value>COVEREDRATIO</value>
-                                            <minimum>0.80</minimum>
-                                        </limit>
-                                    </limits>
-                                </rule>
-                            </rules>
-                            <haltOnFailure>false</haltOnFailure>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-        </plugins>
+        <pluginManagement>
+            <plugins>
+                <!-- JaCoCo con la regla de la rubrica (cobertura de lineas >= 80%), definida una vez:
+                     cada modulo con codigo solo declara el plugin (sin configuracion) y hereda estas
+                     ejecuciones. Version pineada (el parent de Boot 3.4.1 no la gestiona).
+                     haltOnFailure=false: avisa si baja del 80% pero no rompe el build. -->
+                <plugin>
+                    <groupId>org.jacoco</groupId>
+                    <artifactId>jacoco-maven-plugin</artifactId>
+                    <version>0.8.15</version>
+                    <executions>
+                        <execution>
+                            <id>prepare-agent</id>
+                            <goals>
+                                <goal>prepare-agent</goal>
+                            </goals>
+                        </execution>
+                        <execution>
+                            <id>report</id>
+                            <phase>test</phase>
+                            <goals>
+                                <goal>report</goal>
+                            </goals>
+                        </execution>
+                        <execution>
+                            <id>check</id>
+                            <phase>test</phase>
+                            <goals>
+                                <goal>check</goal>
+                            </goals>
+                            <configuration>
+                                <rules>
+                                    <rule>
+                                        <element>BUNDLE</element>
+                                        <limits>
+                                            <limit>
+                                                <counter>LINE</counter>
+                                                <value>COVEREDRATIO</value>
+                                                <minimum>0.80</minimum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                </rules>
+                                <haltOnFailure>false</haltOnFailure>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+            </plugins>
+        </pluginManagement>
     </build>
 </project>

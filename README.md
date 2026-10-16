@@ -1,508 +1,311 @@
-# Gym CRM - API REST
+# Gym Platform
 
-API REST del Gym CRM (`com.gymcrm`): alta y gestion de Trainees y Trainers y de sus trainings.
-Continua sobre el modulo de Hibernate (misma app, misma base y mismos services) y agrega la capa
-web: `@RestController`, validacion, manejo de errores, logging por request y documentacion Swagger.
-El modulo de Spring Boot suma Actuator (health indicators y metricas Prometheus propias) y perfiles
-por entorno (`local`, `dev`, `stg`, `prod`), cada uno con su base. El modulo de Spring Security suma
-**autenticacion con JWT**, passwords con salt + hash (BCrypt), proteccion contra fuerza bruta,
-logout y CORS.
+Plataforma del Gym CRM sobre Spring Boot: el monolito original (`gym-crm`) y los dos servicios que se le suman en
+`Task_Microservices`: un microservicio que calcula las horas mensuales de cada trainer
+(`trainer-workload-service`) y el registro de servicios Eureka (`discovery-server`).
 
-- **Stack:** Java 21, Spring Boot 3.4.1 (Web, Data JPA, AOP, Validation, Actuator, Security),
-  Hibernate, H2 en memoria (local) y PostgreSQL (dev/stg/prod), Micrometer + Prometheus,
-  springdoc-openapi 2.7.0, jjwt 0.13.0, JUnit 5 + Mockito + MockMvc, JaCoCo.
-- **Enunciado cubierto:** los 17 endpoints y las 19 notas de `Task_Rest`, los 3 puntos y 3 notas de
-  `Task_Spring_Boot` (ver [Perfiles y entornos](#perfiles-y-entornos) y
-  [Actuator: health y metricas](#actuator-health-y-metricas)) y los 7 puntos y 2 notas de
-  `Task_Spring_Security` (ver [Seguridad](#seguridad-task_spring_security)).
+El repo es un **monorepo Maven**: un POM padre (`pom.xml`) que fija versiones y la regla de cobertura, y un modulo
+por servicio. Los servicios **no comparten codigo**: se hablan solo por HTTP, y cada uno se construye y se arranca
+por separado.
 
-## Como ejecutarla
-
-Requisitos: JDK 21 y Maven 3.6.3 o superior (no hay Maven Wrapper).
-
-```bash
-mvn spring-boot:run
+```
+                         +-----------------------------+
+                         |  discovery-server (Eureka)  |   :8761
+                         +-------^---------------^-----+
+                      se registra|               |se registra
+                                 |               |
+ cliente --JWT de usuario--> gym-crm ------------+----------------> trainer-workload-service
+                             :8080     POST /api/trainer-workloads      :8081
+                               |       JWT de servicio + circuit            |
+                               |       breaker + X-Transaction-Id           |
+                               v                                            v
+                       H2 (local) / PostgreSQL                      H2 en memoria
 ```
 
-o generando el jar ejecutable:
-
-```bash
-mvn clean package
-java -jar target/gym-crm-1.0-SNAPSHOT.jar
-```
-
-| Que | URL | Token |
+| Modulo | Que es | Puerto |
 |---|---|---|
-| API | http://localhost:8080/api | si (salvo alta y login) |
-| Swagger UI | http://localhost:8080/swagger-ui.html | no (las llamadas que hace desde ahi si lo piden: boton *Authorize*) |
-| OpenAPI (JSON) | http://localhost:8080/v3/api-docs | no |
-| Health | http://localhost:8080/actuator/health | no |
-| Info | http://localhost:8080/actuator/info | no |
-| Metricas (Prometheus) | http://localhost:8080/actuator/prometheus | no (lo scrapea Prometheus) |
-| Resto de `/actuator` (p. ej. `metrics`) | http://localhost:8080/actuator/metrics | si |
+| [`gym-crm/`](gym-crm/README.md) | API REST del gimnasio (trainees, trainers, trainings). Es el servicio original. | 8080 |
+| [`trainer-workload-service/`](trainer-workload-service/) | Microservicio: recibe avisos de gym-crm y calcula las horas de cada trainer por anio y mes. | 8081 |
+| [`discovery-server/`](discovery-server/) | Servidor Eureka (service discovery). | 8761 |
 
-Sin elegir perfil arranca en **`local`**: base H2 **en memoria**, que se recrea en cada arranque
-(`create-drop`) y se siembra desde `src/main/resources/import.sql`. En local no hace falta ninguna
-variable de entorno (la clave de firma de los tokens se genera sola, ver [Seguridad](#seguridad-task_spring_security)).
-Para los otros entornos ver [Perfiles y entornos](#perfiles-y-entornos).
+## Como ejecutarlo
 
-### Usuarios de demo
-
-Se loguean con `POST /api/auth/login`. En la base sus passwords estan guardados **hasheados** (BCrypt),
-igual que los de cualquier usuario creado por la API; estos son los que se escriben para entrar:
-
-| Rol | Username | Password | Detalle |
-|---|---|---|---|
-| Trainee | `John.Doe` | `aB3dE9fG1h` | entrena con Mike.Smith |
-| Trainee | `Alice.Wong` | `xT7pQ2mN8s` | entrena con Sara.Connor |
-| Trainee | `Mark.Lopez` | `qW9eR2tY6u` | entrena con Mike.Smith |
-| Trainer | `Mike.Smith` | `kL9wE2rT5y` | especialidad FITNESS |
-| Trainer | `Sara.Connor` | `pO4iU7yH2j` | especialidad YOGA |
-
-Tipos de entrenamiento (catalogo constante, Nota 14): `FITNESS`, `YOGA`, `ZUMBA`, `STRETCHING`,
-`RESISTANCE`, `CARDIO`.
-
-La demo de consola de los modulos anteriores (`ConsoleRunner`) esta **apagada por defecto**; para
-verla: `java -jar target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.console-demo=true`.
-
-## Perfiles y entornos
-
-Cada entorno es un perfil de Spring con su propio `application-{perfil}.properties`; lo comun queda
-en `application.properties`. Lo que cambia entre entornos es sobre todo la base de datos (Nota 2):
-
-| | `local` (por defecto) | `dev` | `stg` | `prod` |
-|---|---|---|---|---|
-| Base | H2 en memoria `gymcrm` | PostgreSQL `gymcrm_dev` | PostgreSQL `gymcrm_stg` | PostgreSQL `gymcrm_prod` |
-| Host / usuario | embebida, `sa` | `DB_HOST` / `DB_USERNAME`, por defecto `localhost` / `gymcrm_dev` | `DB_HOST` / `DB_USERNAME` **obligatorios** | `DB_HOST` / `DB_USERNAME` **obligatorios** |
-| Password | vacio | `DB_PASSWORD` (obligatorio) | `DB_PASSWORD` (obligatorio) | `DB_PASSWORD` (obligatorio) |
-| Secreto de los JWT | efimero (se genera al arrancar) o `JWT_SECRET` | `JWT_SECRET` (obligatorio) | `JWT_SECRET` (obligatorio) | `JWT_SECRET` (obligatorio) |
-| Origenes CORS | `localhost:3000`, `:4200`, `:5173` | `CORS_ALLOWED_ORIGINS`, por defecto los de local | `CORS_ALLOWED_ORIGINS`, por defecto **ninguno** | `CORS_ALLOWED_ORIGINS`, por defecto **ninguno** |
-| Pool (Hikari) | default | 5 | 10 | 20, timeout 10 s |
-| Esquema | Hibernate `create-drop` | Hibernate `create-drop` | `validate` + `db/postgresql/schema.sql` | `validate` + `db/postgresql/schema.sql` |
-| Datos al arrancar | demo (`import.sql`) | demo (`import.sql`) | solo el catalogo (`db/postgresql/data.sql`) | solo el catalogo (`db/postgresql/data.sql`) |
-| Log de `com.gymcrm` | DEBUG | DEBUG | INFO | INFO |
-| Endpoints Actuator | health, info, metrics, prometheus | igual | igual | health, info, prometheus |
-| Detalle del health | completo | completo | completo | solo el estado de cada componente |
-| Umbral de latencia de la base | 500 ms | 300 ms | 250 ms | 200 ms |
-
-- **Credenciales:** ningun password ni secreto esta en el repo. `dev`, `stg` y `prod` leen
-  `DB_PASSWORD` y `JWT_SECRET` del entorno; `stg` y `prod` tampoco tienen host ni usuario por
-  defecto, para no conectarse por error a otra base. Si falta alguna variable,
-  `RequiredSettingsValidator` corta el arranque antes de crear el DataSource y nombra lo que falta
-  (`Configuracion incompleta para el perfil [prod] ... Could not resolve placeholder 'DB_PASSWORD'`).
-  Sin ese chequeo Spring Boot dejaria el placeholder como texto literal e intentaria conectarse igual,
-  con el host `${DB_HOST}`, el password `${DB_PASSWORD}` o, peor, **firmando los tokens con la clave
-  literal `${JWT_SECRET}`**, un secreto publico.
-- **Esquema en stg/prod:** los datos sobreviven a los reinicios. Hibernate no toca el esquema y solo
-  valida que coincida con las `@Entity`; lo crean los scripts idempotentes de `db/postgresql/`, que
-  Spring ejecuta en cada arranque (`spring.sql.init`). `PostgresSchemaScriptsIntegrationTest` corre
-  esos mismos scripts con `validate` en cada build, asi que si una entidad y el script dejan de
-  coincidir, el build falla. La columna `users.password` (255) alcanza de sobra para un hash BCrypt (60).
-- **Log de arranque:** dos lineas confirman con que quedo corriendo (la URL sin parametros, que podrian
-  llevar credenciales; y la politica de seguridad, nunca el secreto):
-  `Gym CRM listo | entorno=dev | perfiles=[dev] | base de datos=jdbc:postgresql://localhost:5432/gymcrm_dev` y
-  `Seguridad | JWT HS256 vence a los PT30M (emisor=gym-crm) | bloqueo: 3 login(s) fallidos -> PT5M | CORS origenes=[...]`.
-
-Para probar `dev`, `stg` y `prod` en una sola maquina con PostgreSQL, primero se crean las tres bases
-y sus usuarios (una vez, como superusuario):
+Requisitos: **JDK 21**, Maven 3.6.3 o superior y `openssl` (Git Bash, Linux o macOS). No hay Maven Wrapper.
 
 ```bash
-psql -U postgres -v dev_password=... -v stg_password=... -v prod_password=... -f scripts/postgresql/create-databases.sql
+# 1. Construir los tres jars (con los tests: mvn clean verify)
+mvn clean package -DskipTests
+
+# 2. Un secreto compartido por gym-crm y el microservicio (minimo 32 caracteres; NUNCA va en el repo)
+export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"
+#   PowerShell:  $env:SERVICE_JWT_SECRET = [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Max 256 }))
+
+# 3. Un servicio por terminal, en este orden
+java -jar discovery-server/target/discovery-server-1.0-SNAPSHOT.jar
+java -jar trainer-workload-service/target/trainer-workload-service-1.0-SNAPSHOT.jar
+java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar
 ```
 
-Despues se elige el perfil al arrancar (en PowerShell: `$env:DB_PASSWORD="..."`, etc.). El secreto de
-los tokens se genera, por ejemplo, con `openssl rand -base64 48`:
+La variable `SERVICE_JWT_SECRET` tiene que existir en **las terminales de gym-crm y del microservicio** (o en las
+*Run Configurations* de IntelliJ) con el mismo valor; si falta, el servicio no arranca y el mensaje la nombra.
 
-```bash
-DB_PASSWORD=... JWT_SECRET=... java -jar target/gym-crm-1.0-SNAPSHOT.jar --spring.profiles.active=dev
-```
-
-```bash
-DB_HOST=localhost DB_USERNAME=gymcrm_prod DB_PASSWORD=... JWT_SECRET=... CORS_ALLOWED_ORIGINS=https://app.example.com \
-  java -jar target/gym-crm-1.0-SNAPSHOT.jar --spring.profiles.active=prod
-```
-
-> **Si ya tenias usuarios en `dev`/`stg`/`prod` de antes de este modulo:** sus passwords quedaron
-> guardados en texto plano y ya no sirven (el login los compara contra un hash). El seed de `import.sql`
-> ya trae hashes; para filas existentes hay que re-hashearlas (p. ej. con `pgcrypto`:
-> `update users set password = crypt(password, gen_salt('bf', 10))`, que produce hashes `$2a$` que
-> Spring verifica).
-
-## Actuator: health y metricas
-
-### Health indicators propios (`/actuator/health`)
-
-Se suman a los de Boot (`db`, `diskSpace`, `ping`):
-
-| Componente | Que verifica | Estados |
-|---|---|---|
-| `databaseLatency` | Cuanto tarda la base en entregar y validar una conexion, contra un umbral por entorno (`gymcrm.health.database.max-latency`). Boot ya informa si la base responde; este indicador mide ademas cuanto tarda. | `UP` dentro del umbral · `DEGRADED` (estado propio) por encima: la app sigue atendiendo y responde HTTP 200 · `DOWN` si no valida o falla la conexion: HTTP 503 |
-| `trainingTypeCatalog` | Que el catalogo constante `training_types` este sembrado: sin tipos no se puede registrar un trainer ni agendar un training, aunque la base este arriba. | `UP` con la cantidad de tipos · `DOWN` si esta vacio o la consulta falla |
-
-```json
-{"status":"UP","components":{
-  "databaseLatency":{"status":"UP","details":{"latencyMs":1,"thresholdMs":500}},
-  "trainingTypeCatalog":{"status":"UP","details":{"trainingTypes":6}}, "db":{...}, ...}}
-```
-
-El orden de severidad es `down, out-of-service, degraded, up, unknown`
-(`management.endpoint.health.status.order`): un componente `DOWN` gana a uno `DEGRADED` en el
-estado general.
-
-### Metricas propias (`/actuator/prometheus`)
-
-| Prometheus | Tipo | Que mide | Como se registra |
-|---|---|---|---|
-| `gymcrm_registrations_total{type="trainee"\|"trainer", result}` | counter | Altas de perfiles | `@Counted` en `createTraineeProfile` / `createTrainerProfile` |
-| `gymcrm_logins_total{result="success"\|"failure"}` | counter | Intentos de login (un 401 y un 429 por bloqueo cuentan como `failure`). Un body invalido (400) no cuenta. | `@Counted` en `AuthController.login` |
-| `gymcrm_trainings_creation_seconds_{count,sum,max}` | timer | Cantidad y duracion de las altas de training | `@Timed` en `TrainingServiceImpl.createTraining` |
-| `gymcrm_users_active{role="trainee"\|"trainer"}` | gauge | Usuarios activos por rol, leidos de la base en cada scrape | `ActiveUsersMetrics` (`MeterBinder`) |
-
-- Todas llevan las etiquetas `application="gym-crm"` y `environment="<perfil>"`.
-- Los nombres estan centralizados en `MetricNames`. Los contadores y el timer aparecen a partir de su
-  primer evento; el gauge, desde el arranque.
-- Los contadores y el timer usan anotaciones: los aspectos de Micrometer (`CountedAspect`, `TimedAspect`,
-  activados con `management.observations.annotations.enabled=true`) los registran sin tocar la logica
-  de los services, igual que los aspectos de logging del modulo AOP.
-- `/actuator/health`, `/info` y `/prometheus` son publicos a proposito (ver [Seguridad](#seguridad-task_spring_security)).
-
-Para verlas en Prometheus, con la app corriendo en el puerto 8080:
-
-```bash
-prometheus --config.file=monitoring/prometheus.yml
-```
-
-y en http://localhost:9090 consultar, por ejemplo, `gymcrm_users_active` o
-`rate(gymcrm_logins_total{result="failure"}[5m])`.
-
-## Seguridad (Task_Spring_Security)
-
-Spring Security 6 sobre una API **stateless**: sin `HttpSession`, sin cookies y sin formulario de
-login. Cada request se autentica sola con un **JWT** en la cabecera `Authorization: Bearer <token>`.
-
-| # | Requisito del enunciado | Como se resuelve | Donde |
-|---|---|---|---|
-| 1 | Autenticacion en todos los endpoints salvo el alta de Trainer/Trainee, con usuario y password | `anyRequest().authenticated()`. Publicos: `POST /api/trainees`, `POST /api/trainers` y `POST /api/auth/login` (que es lo que entrega el token) | `SecurityConfig` |
-| 2 | Passwords con salt y hash | **BCrypt**, costo 10: una sal aleatoria de 128 bits **por hash**, guardada dentro del resultado (`$2a$10$<sal><hash>`, 60 caracteres). Dos usuarios con el mismo password quedan con hashes distintos | `SecurityConfig.passwordEncoder`, `UserFactory`, `import.sql` |
-| 3 | Login | `POST /api/auth/login` → `AuthenticationManager` → `DaoAuthenticationProvider` + `GymUserDetailsService` + `PasswordEncoder` | `SecurityConfig`, `AuthenticationServiceImpl` |
-| 4 | Brute force: 3 logins fallidos bloquean 5 minutos | Contador por username con reloj inyectable; bloqueado = **429** + `Retry-After` | `InMemoryLoginAttemptService` |
-| 5 | Logout, configurado en Spring Security | `POST /api/auth/logout` por el DSL `.logout(...)`: revoca el `jti` del token | `SecurityConfig`, `RevokeTokenLogoutHandler`, `RevokedTokenStore` |
-| 6 | Bearer token (JWT) en el alta de perfil y en el login | Los dos devuelven `token`; el resto de la API lo exige | `JwtService`, `JwtAuthenticationFilter` |
-| 7 | CORS | `CorsConfigurationSource` a partir de `gymcrm.security.cors.*`; se resuelve antes de autenticar | `SecurityConfig`, `CorsProperties` |
-| Nota 1 | Username y password se generan igual que en el modulo anterior | `CredentialsGenerator` no se toco: `firstName.lastName` (+ serial) y 10 caracteres alfanumericos | `CredentialsGenerator` |
-| Nota 2 | Todo salvo el alta, solo tras autenticar | La cadena de filtros rechaza (401) antes de llegar a un controller; los services ya no reciben credenciales | `SecurityConfig` |
-
-### Flujo
-
-```
-POST /api/trainees ──► 201 {username, password, token}      el password generado se ve UNA vez
-POST /api/auth/login {username, password} ──► 200 {token, tokenType:"Bearer", expiresIn:1800}
-GET  /api/...   Authorization: Bearer <token>  ──► 200
-POST /api/auth/logout  Authorization: Bearer <token> ──► 204   (ese token deja de valer)
-```
-
-- **El alta** devuelve ademas del `username` y el `password` generados un `token`, para que el usuario
-  recien creado ya pueda usar la API sin hacer login. En la base queda solo el **hash**: no existe
-  endpoint ni consulta que devuelva el password original.
-- **El login** valida contra el hash. Un username inexistente y un password incorrecto devuelven
-  exactamente la misma respuesta (**401**, mismo mensaje), y Spring calcula igual un hash falso para
-  que tampoco se distingan por el tiempo de respuesta.
-- **Cambio de password** (`PUT /api/auth/password`): exige el token **y** el password actual, y solo se
-  puede cambiar el del propio usuario (otro `username` en el body: **403**). Tiene el mismo bloqueo por
-  fuerza bruta que el login: si no, un token robado serviria para adivinar el password.
-- Cada usuario opera solo sobre su propio perfil (otro username en el path: **403**).
-  `POST /api/trainings` lo puede agendar el trainee **o** el trainer de ese training.
-- Una cuenta **desactivada** (`isActive=false`) igual puede loguearse: el modelo es self-service y solo
-  ella misma puede reactivarse, asi que cerrarle el login la dejaria bloqueada para siempre.
-
-### El token (JWT)
-
-HS256 (HMAC-SHA256) con los claims `iss`, `sub` (username), `jti` (id unico), `iat` y `exp`. **No lleva
-ningun dato sensible**: el payload de un JWT va en Base64, no cifrado. Vence a los **30 minutos**
-(`gymcrm.security.jwt.expiration`). Se rechaza (**401**, siempre el mismo mensaje generico) si: falta,
-no es `Bearer`, la firma no coincide, esta firmado con otra clave o con otro algoritmo (incluido
-`alg=none`), el emisor no es `gym-crm`, vencio, o fue revocado. La respuesta lleva
-`WWW-Authenticate: Bearer` (RFC 6750). Un token invalido en un endpoint **publico** (alta, login) se
-ignora en vez de romperlo.
-
-El secreto de firma (`JWT_SECRET`, minimo 32 caracteres) **nunca esta en el repo**: dev/stg/prod
-exigen la variable (sin ella no arranca) y local genera una clave efimera, de modo que no hay ningun
-secreto con el que alguien pueda fabricar tokens.
-
-### Proteccion contra fuerza bruta
-
-- **3 logins fallidos → el username queda bloqueado 5 minutos** (`gymcrm.security.login-attempts.*`).
-  El tercer intento todavia responde 401; desde el cuarto, **429 Too Many Requests** con
-  `Retry-After: <segundos>`, **aun con el password correcto**: bloqueado no se mira el password,
-  si no el bloqueo no frenaria nada.
-- Se cuenta por el username que se *intento*, exista o no, asi que el bloqueo no revela que usuarios
-  existen. Un login exitoso borra los fallos acumulados; los fallos viejos (mas de 5 minutos) se olvidan.
-- El bloqueo frena **nuevos logins**; no invalida tokens ya emitidos.
-- **El limite se sostiene con requests en paralelo.** Verificar un password (BCrypt) tarda decenas de
-  milisegundos; si el servicio chequeara el bloqueo, verificara y recien despues contara el fallo, N
-  requests simultaneos pasarian el chequeo a la vez y un atacante probaria N passwords en vez de 3. Por
-  eso "esta bloqueado?" y "cuento este intento" son **una sola operacion atomica** (`beginAttempt`) que
-  corre *antes* de verificar, y el acierto borra el contador. Verificado con 20 logins incorrectos
-  simultaneos contra el mismo usuario sobre el jar real: exactamente 3 respuestas 401 y 17 respuestas 429.
-- Los contadores viven en memoria detras de la interfaz `LoginAttemptService` (ver limitaciones).
-  Se prueba con un reloj falso: el bloqueo de 5 minutos se verifica sin esperar.
-
-### Logout
-
-`POST /api/auth/logout` con el token. Lo atiende el `LogoutFilter` de Spring Security
-(`.logout(...)` en `SecurityConfig`), no un controller: revoca el `jti` del token, que desde ese momento
-da 401 aunque no haya vencido. Solo revoca **ese** token (otras sesiones del mismo usuario siguen
-validas). Sin token valido responde 401, como cualquier endpoint protegido. La lista de revocados solo
-guarda el `jti` hasta que el token vence por si solo, asi que no crece sin limite.
-
-### CORS
-
-Por defecto **no se permite ningun origen**: una pagina de otro sitio no puede llamar a la API desde un
-navegador hasta que el entorno liste su origen en `gymcrm.security.cors.allowed-origins`
-(`CORS_ALLOWED_ORIGINS` en stg/prod). Metodos `GET, POST, PUT, PATCH, DELETE, OPTIONS`; cabeceras
-`Authorization, Content-Type, Accept`; se exponen `X-Transaction-Id, Retry-After, Location,
-WWW-Authenticate`; el preflight se cachea 1 hora. **Sin credenciales CORS** (`allowCredentials=false`):
-el token viaja en una cabecera, no en cookies. El preflight (`OPTIONS`) se resuelve antes de autenticar,
-asi que no necesita token. CSRF esta desactivado a proposito: protege a los clientes que se autentican
-con una cookie que el navegador adjunta solo, y aca la credencial es una cabecera que un sitio malicioso
-no puede inyectar.
-
-### Endpoints sin token
-
-Solo `POST /api/trainees`, `POST /api/trainers` y `POST /api/auth/login` de la API. Ademas, por ser
-infraestructura y no API: la documentacion (Swagger UI y `/v3/api-docs`, para poder cargar la pagina y
-usar su boton *Authorize*) y `/actuator/health`, `/info` y `/prometheus` (liveness/readiness y el scrape
-de Prometheus, que no manda tokens). Conviene restringir estos ultimos por red en un despliegue real.
-Cualquier otra ruta, **exista o no**, responde 401 sin token: no se revela que rutas existen.
-
-### Limitaciones conocidas
-
-- **Estado en memoria:** los bloqueos y los tokens revocados son de **una instancia** y se pierden al
-  reiniciar (un reinicio levanta los bloqueos y reactiva tokens revocados hasta su `exp`). Para varias
-  instancias se reemplaza `InMemoryLoginAttemptService` / `InMemoryRevokedTokenStore` por una
-  implementacion sobre Redis o la base; el resto depende de las interfaces. Una version en la base
-  tiene que escribir en una transaccion `REQUIRES_NEW`, porque el fallo de login revierte la transaccion.
-- **Un token vale hasta su `exp` salvo logout:** cambiar el password o borrar la cuenta no revoca los
-  tokens ya emitidos (el TTL de 30 minutos acota el riesgo). No hay refresh token: al vencer, se vuelve
-  a loguear.
-- **El bloqueo es por username:** quien conozca un username puede bloquearlo 5 minutos con 3 intentos
-  (es inherente al requisito), y no frena probar un mismo password contra muchos usernames. Un limite
-  por IP en el borde (gateway/proxy) es el complemento natural.
-- **HTTPS:** la app habla HTTP; el TLS se termina delante. Es obligatorio: un Bearer token es una
-  credencial.
-
-## Endpoints
-
-| # | Metodo y ruta | Auth | Exito | Errores |
-|---|---|---|---|---|
-| 1 | `POST /api/trainees` | no | 201 + `Location` | 400 |
-| 2 | `POST /api/trainers` | no | 201 + `Location` | 400, 404 (especialidad desconocida) |
-| 3 | `POST /api/auth/login` | no (body) | 200 + token | 400, 401, 429 |
-| 4 | `PUT /api/auth/password` | Bearer + body | 200 | 400, 401, 403, 429 |
-| 5 | `GET /api/trainees/{username}` | Bearer | 200 | 401, 403, 404 |
-| 6 | `PUT /api/trainees/{username}` | Bearer | 200 | 400, 401, 403, 404 |
-| 7 | `DELETE /api/trainees/{username}` | Bearer | 200 | 401, 403, 404 |
-| 8 | `GET /api/trainers/{username}` | Bearer | 200 | 401, 403, 404 |
-| 9 | `PUT /api/trainers/{username}` | Bearer | 200 | 400, 401, 403, 404 |
-| 10 | `GET /api/trainees/{username}/unassigned-trainers` | Bearer | 200 | 401, 403 |
-| 11 | `PUT /api/trainees/{username}/trainers` | Bearer | 200 | 400, 401, 403, 404 |
-| 12 | `GET /api/trainees/{username}/trainings?periodFrom&periodTo&trainerName&trainingType` | Bearer | 200 | 400, 401, 403 |
-| 13 | `GET /api/trainers/{username}/trainings?periodFrom&periodTo&traineeName` | Bearer | 200 | 400, 401, 403 |
-| 14 | `POST /api/trainings` | Bearer | 200 | 400, 401, 403, 404 |
-| 15 | `PATCH /api/trainees/{username}/status` | Bearer | 200 | 400, 401, 403, 404, 409 |
-| 16 | `PATCH /api/trainers/{username}/status` | Bearer | 200 | 400, 401, 403, 404, 409 |
-| 17 | `GET /api/training-types` | Bearer | 200 | 401 |
-| + | `POST /api/auth/logout` (Spring Security) | Bearer | 204 | 401 |
-
-- Campos requeridos/opcionales y nombres de request/response: los del PDF de REST (los esquemas
-  completos estan en Swagger UI), mas el `token` que agrega el modulo de seguridad en 1, 2 y 3. Fechas
-  `yyyy-MM-dd`, duracion numerica (minutos), `isActive` booleano.
-- En 6, 9 y 11 el username del **path** identifica el perfil; un `username` en el body se ignora
-  (el username no se puede cambiar, Nota 7).
-- Las respuestas 200 sin cuerpo son las que el PDF define como "200 OK".
-
-## Ejemplos (curl)
-
-```bash
-# Alta (sin token): devuelve el username y el password generados y un token Bearer
-curl -X POST http://localhost:8080/api/trainees -H 'Content-Type: application/json' \
-  -d '{"firstName":"Ana","lastName":"Garcia","dateOfBirth":"1999-05-01","address":"Calle 1"}'
-# {"username":"Ana.Garcia","password":"<10 caracteres>","token":"<jwt>"}
-
-# Login con un usuario sembrado: credenciales siempre en el body, nunca en la URL
-curl -X POST http://localhost:8080/api/auth/login -H 'Content-Type: application/json' \
-  -d '{"username":"John.Doe","password":"aB3dE9fG1h"}'
-# {"token":"<jwt>","tokenType":"Bearer","expiresIn":1800}
-
-# Con el token, perfil propio
-TOKEN=<jwt>
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/trainees/John.Doe
-# {"firstName":"John","lastName":"Doe","dateOfBirth":"1995-05-10","address":"123 Main St","isActive":true,
-#  "trainersList":[{"trainerUsername":"Mike.Smith","trainerFirstName":"Mike","trainerLastName":"Smith","trainerSpecialization":"FITNESS"}]}
-
-# Sin token: 401
-curl -i http://localhost:8080/api/trainees/John.Doe     # HTTP 401, WWW-Authenticate: Bearer
-
-# Cambio de password: token + password actual
-curl -X PUT http://localhost:8080/api/auth/password -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"John.Doe","oldPassword":"aB3dE9fG1h","newPassword":"NuevaClave123"}'
-
-# Activar/desactivar: la segunda vez con el mismo valor da 409 (no idempotente)
-curl -X PATCH http://localhost:8080/api/trainees/John.Doe/status -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"isActive":false}'
-
-# Logout: el token deja de valer (204; usarlo de nuevo da 401)
-curl -i -X POST http://localhost:8080/api/auth/logout -H "Authorization: Bearer $TOKEN"
-```
-
-Para ver el bloqueo: tres logins con un password incorrecto devuelven 401, y el cuarto (aunque sea con el
-password correcto) devuelve `429` con `Retry-After: 300`.
-
-## Errores
-
-Todos los errores son `application/problem+json` (RFC 9457) e incluyen el `transactionId` de la
-request, para ubicar sus lineas en el log. Tambien los que resuelve la cadena de seguridad (401, 403,
-429), no solo los de los controllers:
-
-```json
-{"type":"about:blank","title":"Conflict","status":409,"detail":"El usuario ya esta inactivo",
- "instance":"/api/trainees/Ana.Garcia/status","transactionId":"571d2532-676a-48ca-9690-03671fae7a28"}
-```
-
-| Status | Cuando |
+| Que | Donde |
 |---|---|
-| 400 | Falta un campo obligatorio, formato invalido (fecha, JSON mal formado, tipo) o validacion de negocio. El body trae `errors` con el detalle por campo. |
-| 401 | Falta el token Bearer o es invalido, vencido o fue revocado (con `WWW-Authenticate: Bearer`); o, en el login y el cambio de password, credenciales incorrectas. |
-| 403 | El usuario autenticado no puede operar sobre ese perfil / ese training. |
-| 404 | El recurso referenciado no existe (perfil, trainer, trainee, especialidad). |
-| 405 / 415 | Metodo HTTP o `Content-Type` no soportado. |
-| 409 | Activar/desactivar un perfil que ya esta en ese estado. |
-| 429 | Usuario bloqueado por 3 logins fallidos; `Retry-After` indica los segundos de espera. |
-| 500 | Error inesperado: mensaje generico al cliente; el detalle queda solo en el log del servidor. |
+| Dashboard de Eureka (quien esta registrado) | http://localhost:8761 |
+| Swagger UI de gym-crm | http://localhost:8080/swagger-ui.html |
+| Swagger UI del microservicio | http://localhost:8081/swagger-ui.html |
+| Metricas (incluye el circuit breaker) | http://localhost:8080/actuator/prometheus |
 
-## Idempotencia y semantica HTTP
+> **Espera ~30-60 s** tras levantar los tres antes de la primera operacion que avisa al microservicio: Eureka y el
+> load balancer de gym-crm refrescan su lista de instancias cada 30 s (y cachean 35 s). Mientras `gym-crm` no ve al
+> microservicio, agregar un training responde **503** ("la operacion no se realizo"), que es el comportamiento
+> correcto. Para una demo se puede acelerar arrancando gym-crm con
+> `--eureka.client.registry-fetch-interval-seconds=3 --spring.cloud.loadbalancer.cache.ttl=3s`.
 
-| Metodo | Endpoints | Semantica |
-|---|---|---|
-| GET | 5, 8, 10, 12, 13, 17 | Seguro e idempotente. |
-| PUT | 4, 6, 9, 11 | Idempotente: repetir la misma request deja el mismo estado. En el 4 repetirla devuelve 401 (el password actual ya cambio), pero el estado no cambia. `PUT .../trainers` reemplaza la lista completa; `[]` desasigna a todos. |
-| DELETE | 7 | **Hard delete** con borrado en cascada de los trainings (Nota 10). Un DELETE repetido devuelve **404**: el token del dueño sigue vigente hasta su vencimiento pero el perfil ya no existe. No filtra que usernames existen: el path siempre es el del propio usuario (otro username es 403 exista o no). El estado del servidor no cambia, asi que sigue siendo idempotente. |
-| PATCH | 15, 16 | **No idempotente** por requisito (Nota 9): pedir el estado en el que ya esta devuelve 409. |
-| POST | 1, 2, 3, 14 | No idempotente: crea un recurso (1, 2, 14) o valida una credencial (3, que ademas emite un token distinto cada vez). `POST /api/auth/logout` revoca el token. |
-
-## Reglas de negocio
-
-- **Credenciales generadas (Nota 1):** username `firstName.lastName`, con numero de serie si ya
-  existe (`John.Smith`, `John.Smith1`); password aleatorio de 10 caracteres alfanumericos. Esa regla
-  no cambio con la seguridad: solo cambio que el password se guarda hasheado.
-- **Trainee y trainer a la vez (Nota 2):** no se puede. Cada alta crea su propia cuenta y el
-  namespace de usernames es compartido: el mismo nombre dado de alta como trainee y como trainer
-  da dos cuentas distintas (`Sam.Roe`, `Sam.Roe1`) que no pueden operar sobre el rol del otro.
-- **Add Training:** el tipo se toma de la especialidad del trainer, y el trainer queda asociado al
-  trainee. Solo lo agendan el trainee o el trainer del training.
-- **Update Trainer:** la especialidad es de solo lectura; lo que se envie se ignora.
-- **Trainers no asignados (10):** solo trainers activos que el trainee todavia no tiene.
-- **Activar/desactivar:** la regla vive en `User.changeActiveStatus`, compartida por Trainee y Trainer.
-
-## Logging (Nota 17)
-
-1. **Nivel transaccion:** `TransactionIdFilter` genera un `transactionId` (UUID) por request y lo
-   pone en el MDC de SLF4J. El patron de logback lo imprime en **todas** las lineas
-   (`[txId=...]`), incluidas las del `LoggingAspect` de los services. Tambien se devuelve en la
-   cabecera `X-Transaction-Id` y en el body de los errores.
-2. **Nivel llamada:** `RequestResponseLoggingFilter` escribe una linea INFO por request con
-   endpoint (y query string), request, status y respuesta:
-
-   ```
-   INFO  RequestResponseLoggingFilter [txId=a3b32b85-...] - HTTP POST /api/auth/login | request: {"username":"Ana.Garcia","password":"***"} | response status: 200 | response: {"token":"***","tokenType":"Bearer","expiresIn":1800}
-   INFO  RequestResponseLoggingFilter [txId=8a079eb3-...] - HTTP GET /api/trainees/John.Doe | request:  | response status: 401 | response: {"type":"about:blank","title":"Unauthorized","status":401,...}
-   ```
-
-   Estos dos filtros corren **antes** que la cadena de Spring Security: asi los requests que ella misma
-   rechaza (401, 403, 429, preflight CORS) tambien llevan `transactionId` y quedan en el log.
-3. **Eventos de seguridad:** login exitoso (`INFO`), credenciales invalidas con el username (`WARN`),
-   usuario que queda bloqueado y hasta cuando (`WARN`), intento rechazado por bloqueo (`WARN`), token
-   rechazado con su motivo `EXPIRED`/`INVALID`/`REVOKED` (`WARN`), logout con el username (`INFO`),
-   password cambiada (`INFO`).
-
-Niveles: `DEBUG` detalle interno de los services, `INFO` una linea por request y eventos de negocio,
-`WARN` requests rechazados, autenticaciones fallidas y health indicators en `DOWN`/`DEGRADED`,
-`ERROR` errores inesperados (500) con stack trace. El nivel de `com.gymcrm` depende del perfil
-(`DEBUG` en local/dev, `INFO` en stg/prod). Las rutas `/actuator/**` no pasan por el log por request:
-Prometheus scrapea cada 15 s y cada respuesta es el texto completo de las metricas.
-
-El eco SQL de Hibernate (`spring.jpa.show-sql`) esta **apagado**: encendido imprime las filas de
-`import.sql` al arrancar y una linea por consulta de cada request. Para depurar el SQL:
-`java -jar target/gym-crm-1.0-SNAPSHOT.jar --logging.level.org.hibernate.SQL=DEBUG`
-(cada sentencia sale con su `txId`).
-
-**Sin datos sensibles:** `password`, `oldPassword`, `newPassword` y **`token`** se enmascaran (`***`) en
-JSON y en el query string (defensa extra: ningun endpoint pone hoy un secreto ahi, justamente por esto);
-un cuerpo que no es JSON valido no se loguea; las cabeceras (incluida `Authorization`) nunca se loguean;
-el `toString()` de `User`, `LoginRequest`, `ChangePasswordRequest`, `LoginResponse`,
-`RegistrationResponse`, `Registered`, `IssuedToken` y `JwtProperties` oculta password, token o secreto;
-los mensajes de error de parseo no se vuelcan al log; el log de arranque no imprime el secreto de
-firma. Los hashes BCrypt tampoco aparecen en ningun log.
-
-## Documentacion Swagger (Nota 19)
-
-El enunciado pide anotaciones "Swagger 2". Swagger 2 (Springfox) no funciona con Spring Boot 3
-(migracion `javax` a `jakarta` y `AntPathMatcher` eliminado en Spring 6), asi que se documenta con
-**springdoc-openapi** y las anotaciones `io.swagger.v3.oas.annotations` (`@Tag`, `@Operation`,
-`@ApiResponses`, `@Parameter`, `@Schema`). Cada endpoint declara solo los codigos que realmente
-puede devolver; los protegidos con el token se marcan con candado y el boton *Authorize* de Swagger UI
-(esquema `bearerAuth`: se hace login, se pega el token y se prueba el resto). El logout lo atiende un
-filtro y no un controller, asi que se agrega a la documentacion a mano (`OpenApiConfig`).
-
-## Tests y cobertura
+**Probar a mano.** Las altas (`POST /api/trainees`, `POST /api/trainers`) son publicas y devuelven un token de
+usuario; con el se agrega un training (`POST /api/trainings`). Para consultar las horas en el microservicio hace
+falta un token de **servicio** con scope de lectura:
 
 ```bash
-mvn test
+TOKEN=$(bash scripts/service-token.sh workload:read)         # token de servicio, 30 min
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/trainer-workloads/Carlos.Diaz
+# o pegarlo en el boton "Authorize" de http://localhost:8081/swagger-ui.html
 ```
 
-- **487 tests:** unitarios (Mockito), de slice de controllers (`@WebMvcTest` + `MockMvc`) y de
-  integracion sobre el contexto real (`SecurityIntegrationTest`, `RestApiIntegrationTest`,
-  `ActuatorIntegrationTest`, `GymCrmIntegrationTest`, `ConsoleRunnerTest`).
-- `SecurityIntegrationTest` prueba cada requisito del modulo de seguridad de punta a punta, con un
-  **reloj controlable** (nadie espera 5 minutos): matriz de endpoints publicos y protegidos, 401 en
-  formato ProblemDetail con `transactionId`, token adulterado / de otra clave / `alg=none` / vencido,
-  hash BCrypt en la base, bloqueo a los 3 fallos y desbloqueo a los 5 minutos exactos, logout, CORS.
-  `BruteForceConcurrencyTest` y `InMemoryLoginAttemptServiceTest` prueban el limite bajo concurrencia.
-- `RestApiIntegrationTest` recorre la API completa sin mocks: los 17 endpoints y las notas del PDF
-  (cascade delete, autenticacion antes de resolver referencias, ausencia de passwords y tokens en los
-  logs, Swagger con sus endpoints y codigos). Cada clase de integracion usa su propia base H2.
-- **Cobertura JaCoCo:** 98,4% de lineas (el build exige un minimo de 80%); las clases de seguridad
-  estan al 100%. Reporte en `target/site/jacoco/index.html` despues de `mvn test`.
-- Los tests son independientes: la suite pasa con orden aleatorio de metodos y de clases.
+**Correr `gym-crm` solo** (sin Eureka, sin microservicio y sin el secreto), como antes de esta tarea:
+`java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.integration.workload.enabled=false --eureka.client.enabled=false`.
 
-## Estructura
+### Verificacion automatica de punta a punta
 
-```
-src/main/java/com/gymcrm
-  controller/    RestControllers: Auth, Trainee, Trainer, Training, TrainingType
-  dto/           requests/responses como records con Bean Validation
-  mapper/        entidad -> DTO
-  service/       logica de negocio (@Transactional); AuthenticationService, UserFactory (hashea al dar de alta)
-  dao/           acceso a datos con EntityManager (JPQL parametrizado)
-  domain/        entidades JPA
-  exception/     excepciones de negocio, GlobalExceptionHandler y ProblemDetails (ProblemDetail)
-  security/      SecurityConfig, GymUserDetailsService, handlers 401/403, logout, SelfAccessGuard, CORS
-  security/jwt/        JwtService, JwtAuthenticationFilter, JwtConfig, RevokedTokenStore
-  security/bruteforce/ LoginAttemptService (3 fallos -> 5 min)
-  web/logging/   TransactionIdFilter, RequestResponseLoggingFilter, SensitiveDataRedactor
-  actuator/health/   DatabaseLatencyHealthIndicator, TrainingTypeCatalogHealthIndicator
-  actuator/metrics/  MetricNames, ActiveUsersMetrics (gauge)
-  config/        OpenApiConfig, StartupEnvironmentLogger, RequiredSettingsValidator
-  aspect/        LoggingAspect (modulo AOP)
-  facade/, console/  demo de consola (opt-in)
-src/main/resources
-  application.properties              configuracion comun (incluye gymcrm.security.*)
-  application-{local,dev,stg,prod}.properties   lo propio de cada entorno
-  import.sql                          datos de demo (local y dev), passwords hasheados
-  db/postgresql/                      schema.sql + data.sql (stg y prod)
-monitoring/prometheus.yml             scrape de /actuator/prometheus
-scripts/postgresql/                   crea las bases dev/stg/prod en un PostgreSQL local
+```bash
+bash scripts/verify-platform.sh
 ```
 
-Ver tambien [docs/HIBERNATE.md](docs/HIBERNATE.md) para el esquema y la capa de persistencia.
+Levanta los tres servicios como procesos reales (puertos 28xxx, un secreto descartable) y verifica 47 puntos con
+`[OK]` / `[FALLA]` cada uno: arranque y registro en Eureka, agregar y borrar trainings, seguridad JWT, trazabilidad
+entre logs, errores sin 500, la caida del microservicio con su circuit breaker, y la higiene de los logs. Devuelve
+codigo 0 solo si todo pasa.
+
+## Contrato entre los servicios
+
+`POST /api/trainer-workloads` (lo llama gym-crm; requiere token de servicio con scope `workload:write`):
+
+```json
+{
+  "trainerUsername": "John.Doe", "trainerFirstName": "John", "trainerLastName": "Doe", "isActive": true,
+  "trainingDate": "2026-10-16", "trainingDuration": 60, "actionType": "ADD"
+}
+```
+
+Responde `200 OK` sin cuerpo. `trainingDuration` va en **minutos** (1 a 1440). `ADD` suma esa duracion al mes de
+`trainingDate`; `DELETE` la resta, sin bajar de cero (un mes que queda en cero desaparece del resumen). Un `DELETE` de
+un trainer del que nunca hubo un aviso se ignora (con un `WARN`): como la base es en memoria y puede haberse
+reiniciado, rechazarlo bloquearia una operacion legitima de gym-crm. Cada aviso trae los datos vigentes del trainer
+(nombre y estado): se guardan los ultimos.
+
+| Consulta (scope `workload:read`) | Respuesta |
+|---|---|
+| `GET /api/trainer-workloads/{username}` | `{ trainerUsername, trainerFirstName, trainerLastName, trainerStatus, years: [ { year, months: [ { month, trainingSummaryDuration } ] } ] }`; `404` si nunca hubo un aviso de ese trainer |
+| `GET /api/trainer-workloads/{username}/years/{year}/months/{month}` | `{ trainerUsername, year, month, trainingSummaryDuration }` (0 si ese mes no tuvo entrenamientos) |
+
+## Requisitos del enunciado y donde estan
+
+| # | Requisito (`Task_Microservices`) | Implementacion | Como se prueba |
+|---|---|---|---|
+| 1 | Aplicacion Spring Boot separada (microservicio) | modulo `trainer-workload-service` | arranca como jar propio; `verify-platform.sh` |
+| 2 | Endpoint REST que recibe username, nombre, apellido, isActive, fecha, duracion y accion ADD/DELETE; responde 200 | `TrainerWorkloadController`, `WorkloadUpdateRequest` | `TrainerWorkloadControllerTest`, `WorkloadUpdateRequestTest`, `TrainerWorkloadApiIntegrationTest` |
+| 3 | Servicio que calcula el resumen mensual en una base **en memoria** con el modelo username / nombre / apellido / estado / anios (lista) / meses (lista) / duracion; y devuelve las horas de un mes | H2 en memoria + JPA: `TrainerWorkload` (agregado), `TrainerWorkloadServiceImpl`, `TrainerWorkloadMapper`; consulta de un mes | `TrainerWorkloadTest`, `TrainerWorkloadRepositoryTest`, `TrainerWorkloadServiceIntegrationTest` (incluye concurrencia) |
+| 4 | El monolito llama al microservicio cada vez que se agrega o se borra un training | `TrainerWorkloadNotifier` desde `TrainingServiceImpl.createTraining` y `TraineeServiceImpl.deleteTraineeProfile` | `WorkloadIntegrationTest`, `TrainerWorkloadNotifierTest` |
+| 5 | Discovery con Eureka | `discovery-server`; los dos servicios se registran y gym-crm resuelve el microservicio **por nombre** | `DiscoveryServerApplicationTest`; `verify-platform.sh` (seccion A) |
+| 6 | Circuit breaker | Resilience4j en `WorkloadClientConfig` + `HttpTrainerWorkloadClient` | `HttpTrainerWorkloadClientTest` (abre, rechaza sin llamar, se recupera), `WorkloadIntegrationTest`; `verify-platform.sh` (seccion F) |
+| 7 | Autorizacion con token Bearer JWT entre servicios | `ServiceTokenIssuer` (gym-crm) + Spring Security resource server con scopes (microservicio) | `ServiceTokenIssuerTest`, `SecurityIntegrationTest` (22 casos), `verify-platform.sh` (seccion C) |
+| 8 | Dos niveles de log; `transactionId` que se pasa a los servicios downstream | `TransactionIdFilter` + `RequestResponseLoggingFilter` en cada servicio; cabecera `X-Transaction-Id` | `TransactionTraceIntegrationTest`, `HttpTrainerWorkloadClientTest`; `verify-platform.sh` (seccion D) |
+| N1 | REST de nivel 2 de Richardson | recursos en plural (`/trainer-workloads/{username}/years/{y}/months/{m}`), verbo HTTP correcto y codigos de estado | contrato OpenAPI verificado en tests |
+| N2 | Entender cuando se puede borrar un training | **Solo al borrar su trainee** (cascada, Nota 7 de Task_Hibernate): no hay endpoint de borrado de trainings ni de trainers. Por eso el borrado de un trainee manda **un `DELETE` por cada training** | `TraineeServiceImplTest`, `WorkloadIntegrationTest` |
+
+## Criterios de evaluacion y donde estan
+
+| # | Criterio | Pts | Evidencia |
+|---|---|---|---|
+| 1 | Todo lo funcional segun los requisitos; la aplicacion compila y corre sin errores | 60 | `mvn clean verify` desde una copia limpia, en orden aleatorio, en verde; `scripts/verify-platform.sh` levanta los 3 servicios reales y pasa 47/47 chequeos (matriz de requisitos arriba) |
+| 2 | Codigo limpio (SOLID, KISS, DRY), patrones, excelencia de ingenieria | 10 | capas controller / service / repository / domain; puerto `TrainerWorkloadClient` con dos implementaciones (Strategy); notificador transaccional con compensacion (Saga simple); circuit breaker; constantes centralizadas (`FieldLimits`, `WorkloadScopes`); 0 imports sin usar ni restos de depuracion |
+| 3 | Logging completo, con niveles, detallado y **sin datos sensibles** | 10 | dos niveles + `transactionId` propagado (ver "Logging y trazabilidad"); el secreto de servicio y los tokens no aparecen en ningun log (chequeos G de `verify-platform.sh` y `TransactionTraceIntegrationTest`) |
+| 4 | Tests unitarios con >= 80 % de lineas y principios FIRST | 10 | ver "Pruebas": 98,6 % / 99,1 % / 100 % por modulo; orden aleatorio; datos propios en cada test; sin dependencia de la red ni de otros tests |
+| 5 | Especificos: endpoints bien nombrados; el borrado de un trainee invoca al microservicio; timeouts manejados; contrato Swagger; **nunca un 500** por un NullPointerException u otro error | 10 | recursos en plural con el verbo correcto; `WorkloadIntegrationTest` (borrado de un trainee => un `DELETE` por training); timeout => 504 (`HttpTrainerWorkloadClientTest`); Swagger UI de los dos servicios; `NoServerErrorsFuzzTest` en cada servicio |
+
+## Como `gym-crm` avisa al microservicio
+
+Cada vez que se **agrega** un training (`POST /api/trainings`) o se **borra** (la unica forma es borrar su
+trainee, que arrastra en cascada todos sus trainings: `DELETE /api/trainees/{username}`), `gym-crm` manda un
+aviso `POST /api/trainer-workloads` (`ADD` o `DELETE`) a `trainer-workload-service`. Un trainee con N trainings
+manda N avisos `DELETE`.
+
+```
+gym-crm  --->  Eureka: "donde esta trainer-workload-service?"   (load balancer del lado del cliente)
+   |
+   +-- POST http://<instancia>/api/trainer-workloads
+        Authorization: Bearer <JWT de servicio>      X-Transaction-Id: <mismo id que el request original>
+        protegido por un CIRCUIT BREAKER, con timeout de conexion (1 s) y de lectura (3 s)
+```
+
+**Modo estricto.** El aviso va *dentro* de la transaccion de `gym-crm`: el cambio y el aviso se confirman juntos o
+ninguno. Si el microservicio no confirma, la operacion se **revierte** y el cliente recibe un error que dice que la
+operacion no se realizo:
+
+| Situacion | Respuesta | Que se sabe del aviso |
+|---|---|---|
+| Servicio caido, sin instancias en Eureka, circuito abierto, o contesta 503 | **503** | no llego: nada que deshacer |
+| Se envio pero no respondio a tiempo (timeout) o se corto la conexion | **504** | **desconocido**: puede haberse aplicado |
+| Respondio con otro error (token rechazado, 5xx) | **502** | respondio con error |
+
+- **Circuit breaker (Resilience4j).** Mira las ultimas 10 llamadas; con al menos 5 y mas de 50 % de fallas, se abre y
+  las llamadas siguientes fallan **al instante** (sin esperar el timeout) durante 10 s; luego deja pasar 3 de
+  prueba y, si salen bien, se cierra. Cuentan como falla: no disponible, timeout y 5xx. Un 4xx **no** cuenta (el
+  servicio esta vivo; el problema es del aviso o del token). Estado y llamadas se publican en
+  `/actuator/prometheus` (`resilience4j_circuitbreaker_*`). Todo es configurable (`gymcrm.integration.workload.*`).
+- **Compensacion.** Borrar un trainee con 3 trainings manda 3 avisos; si falla el 3ro, los 2 primeros ya se aplicaron
+  en el microservicio mientras la base hace rollback. Se les manda el aviso **inverso** (un `DELETE` entregado se
+  deshace con un `ADD`). Tambien se compensa si el rollback llega despues (p. ej. falla el commit).
+- **Sin reintentos automaticos, a proposito.** El `POST` no es idempotente: si un timeout se reintentara y el primer
+  intento si se habia aplicado, las horas se contarian dos veces. Por la misma razon, un aviso que dio *timeout* **no**
+  se compensa a ciegas (podria restar horas que nunca se sumaron): queda como `ERROR` en el log
+  (`RESULTADO DESCONOCIDO`) para revisarlo.
+- **El `transactionId`** de cada request de `gym-crm` viaja al microservicio en la cabecera `X-Transaction-Id`.
+
+## Seguridad entre servicios (JWT)
+
+`gym-crm` se autentica ante `trainer-workload-service` con un token **Bearer JWT propio**, no con el del
+usuario: el token de un trainee no tiene permisos sobre el microservicio y, en el borrado en cascada de un
+trainee, ni siquiera hay un usuario cuyo token reutilizar.
+
+| Claim | Valor | Para que sirve |
+|---|---|---|
+| `iss` | `gym-crm` | quien lo emite; el microservicio exige este valor |
+| `sub` | `gym-crm` | quien llama (aparece en los logs de acceso denegado) |
+| `aud` | `trainer-workload-service` | a quien va dirigido; un token valido emitido para otro destinatario se rechaza |
+| `scope` | `workload:write` | permiso: registrar avisos (`POST`). Consultar (`GET`) pide `workload:read` |
+| `exp` | emision + 2 minutos | vigencia corta; se emite uno nuevo por llamada, sin guardar estado |
+| `jti` | UUID | identifica cada token |
+
+- **Firma HS256** con un secreto compartido. El microservicio rechaza `alg=none`, cualquier otro algoritmo,
+  tokens sin `exp` o sin `sub`, de otro emisor, de otro destinatario o sin el scope que pide la operacion
+  (401 si el token no vale, 403 si vale pero le falta el scope; siempre con un `ProblemDetail` JSON y la
+  cabecera `WWW-Authenticate: Bearer`). Un token en la URL (`?access_token=`) no se acepta.
+- **Publico** en el microservicio: solo `/actuator/health`, `/actuator/info` y la documentacion Swagger.
+- **El secreto nunca esta en el repo.** Se define con la variable de entorno `SERVICE_JWT_SECRET` (minimo 32
+  caracteres, **identica en los dos servicios**) y es distinta de `JWT_SECRET`, con la que `gym-crm` firma los
+  tokens de los usuarios: el microservicio nunca conoce el de los usuarios. Si falta, el servicio no arranca.
+
+## Logging y trazabilidad (dos niveles)
+
+- **Nivel transaccion** (un `INFO` por request, en cada servicio): que endpoint se llamo, que request llego y con que
+  status y cuerpo respondio (200 o el error con su mensaje). Lo hace `RequestResponseLoggingFilter`, que corre antes
+  que Spring Security: tambien deja constancia de los 401 y 403. No loguea cabeceras (el token `Authorization` no
+  llega nunca al log), enmascara campos y parametros sensibles (`password`, `token`, `access_token`, `secret`) y
+  falla *cerrado*: un cuerpo que no es JSON valido no se escribe.
+- **Nivel operacion** (dentro del request): lo que hace cada capa: el training que se creo, el aviso entregado, el
+  workload actualizado, un `DELETE` de mas, una compensacion, una transicion del circuito. Niveles: `DEBUG` detalle,
+  `INFO` eventos de negocio, `WARN` rechazos y desfases recuperables, `ERROR` solo lo que pide intervencion manual.
+- **`transactionId`.** `gym-crm` genera uno por request (`TransactionIdFilter`), lo pone en el MDC (aparece solo en
+  *todas* las lineas del hilo, `[txId=...]`), lo devuelve en la cabecera `X-Transaction-Id` y en el cuerpo de todo
+  error (`transactionId`), y **lo manda al microservicio en esa misma cabecera**. El microservicio lo **adopta** en
+  vez de generar otro, asi que una operacion se sigue en los dos logs con un solo `grep`:
+
+```bash
+grep "38923a7e-9638-486b-9b56-aadaf3d68e1a" gym-crm.log trainer-workload.log
+```
+
+  Como el valor entrante termina escrito en los logs, el microservicio solo lo acepta si parece un identificador
+  (letras, numeros y guiones, de 8 a 64 caracteres); cualquier otra cosa (por ejemplo saltos de linea para falsificar
+  lineas de log) se descarta y se genera uno propio. La URI y el query string tambien se sanean antes de loguearse.
+
+## Manejo de errores: ninguna entrada del cliente termina en un 500
+
+Cada error sale como `ProblemDetail` (RFC 9457) con su `transactionId`. Un 500 queda **solo** como ultima red para
+un bug que no previmos (con un mensaje fijo, sin detalles internos; el detalle va al log). Las entradas malas se
+rechazan antes con su codigo: `400` (campo faltante o invalido, elemento nulo en una lista, texto mas largo que su
+columna, JSON roto, accion o fecha invalidas, caracteres no permitidos), `401`, `403`, `404`, `405`, `409` (dos
+operaciones simultaneas sobre lo mismo: la que pierde la carrera, p. ej. dos `DELETE` del mismo trainee, o una
+restriccion de la base), `415`, `429`, `503` (la base de datos no responde) y, para la integracion, `502`, `503` y `504`.
+
+Esto no se afirma, se **prueba**: `NoServerErrorsFuzzTest`, en cada servicio, combina cada campo de cada request con
+~25 valores hostiles (nulos, tipos incorrectos, desbordes, fechas imposibles, inyecciones, cadenas de 50.000
+caracteres), mas JSON roto, rutas y filtros raros, todos los metodos HTTP, tipos de contenido incorrectos y cabeceras
+mal formadas, cabeceras `Accept` raras, URLs deformes y operaciones **simultaneas**, y exige que **ninguna** respuesta
+sea 5xx. Encontro cuatro 500 reales, todos corregidos y fijados como tests de regresion: (1) textos mas largos que la
+columna de la base (`firstName`, `address`, `trainingName`...); (2) una cabecera con salto de linea, que el firewall de
+Spring Security rechazaba tarde, ya dentro de MVC; (3) **un `NullPointerException`**: `{"trainersList":[null]}` llegaba al
+controller porque Bean Validation no valida elementos nulos de una lista (hoy `List<@NotNull ...>`); (4) dos `DELETE`
+simultaneos del mismo trainee, donde el que perdia la carrera recibia un error de bloqueo optimista. Lo que sigue siendo
+500 es solo un bug que no previmos, con mensaje fijo y sin detalles internos.
+
+## Swagger / OpenAPI
+
+| Servicio | UI | Contrato |
+|---|---|---|
+| `gym-crm` | `http://localhost:8080/swagger-ui.html` | `/v3/api-docs` |
+| `trainer-workload-service` | `http://localhost:8081/swagger-ui.html` | `/v3/api-docs` |
+
+Cada operacion documenta sus codigos de respuesta reales, el esquema de seguridad Bearer (boton *Authorize*) y la
+cabecera `X-Transaction-Id` de entrada (microservicio) y de salida (los dos). Un test por servicio verifica el contrato.
+
+## Pruebas
+
+```bash
+mvn clean verify            # los 3 modulos: tests + chequeo de cobertura (>= 80 % de lineas) + jars
+mvn -pl gym-crm -am verify  # un solo modulo
+```
+
+| Modulo | Tests | Cobertura de lineas |
+|---|---|---|
+| `gym-crm` | 590 | 98,6 % |
+| `trainer-workload-service` | 153 | 99,1 % |
+| `discovery-server` | 6 | 100 % |
+
+- **Capas:** unitarios (Mockito, sin Spring), de slice (`@WebMvcTest`, `@DataJpaTest`) y de integracion con el contexto
+  completo y una base H2 real.
+- **La integracion se prueba con un servidor HTTP real, no con mocks:** `FakeWorkloadServer` (el servidor de la JDK)
+  permite provocar timeouts, conexiones cortadas o rechazadas y respuestas 5xx de verdad, y verificar el circuit
+  breaker, el rollback y la compensacion.
+- **Concurrencia:** dos avisos simultaneos del mismo trainer no pierden minutos (bloqueo de fila, y alta de trainer
+  nuevo con `persist` + un reintento). Se encontro un bug real con un estres de 24 hilos x 60 rondas; esta cubierto con
+  un test de regresion determinista.
+- **Independencia (FIRST):** el build se verifico con orden **aleatorio** de clases y metodos
+  (`-Dsurefire.runOrder=random -Djunit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random`).
+  Cada test usa datos propios (usernames unicos, bases H2 con nombre propio).
+- **De punta a punta:** `scripts/verify-platform.sh` (ver arriba).
+
+## Decisiones de diseno y limitaciones conocidas
+
+- **Monorepo, sin codigo compartido.** Cada servicio es independiente y se comunica solo por HTTP. El costo es un poco
+  de duplicacion deliberada de cosas transversales (filtro del `transactionId`, redactor de logs); el beneficio, que
+  ningun servicio queda acoplado a las clases de otro.
+- **Base en memoria con JPA (H2), no un mapa.** Cumple "in-memory DB" y deja el camino abierto a PostgreSQL cambiando
+  propiedades. Los datos **se pierden al reiniciar** el microservicio (es lo que pide el enunciado), y con varias
+  instancias cada una tendria su propia base: para escalar horizontalmente hay que pasar a una base compartida.
+- **Modo estricto** (el aviso va dentro de la transaccion): garantiza que gym-crm y el microservicio coinciden, a costa
+  de que **sin el microservicio no se pueden agregar trainings ni borrar trainees con trainings**. No hay transaccion
+  distribuida entre HTTP y una base, asi que quedan dos ventanas chicas, documentadas y logueadas: el resultado ambiguo
+  de un timeout, y que falle la propia compensacion. Ademas, la llamada HTTP ocurre con una conexion a la base tomada,
+  hasta el timeout de lectura (3 s); el circuit breaker limita ese costo cuando el servicio esta caido.
+- **Secreto simetrico (HS256) compartido** entre los dos servicios. Con RS256 el microservicio tendria solo la clave
+  publica y no podria emitir tokens. No se guardan los `jti` usados: la proteccion contra repeticion es la vigencia de 2
+  minutos. El TLS lo termina la infraestructura.
+- **El nombre y el estado (`isActive`) del trainer en el microservicio se actualizan solo cuando llega un aviso.** El
+  enunciado pide avisar al agregar o borrar un training, no al editar un trainer; si un trainer cambia su nombre o se
+  desactiva, el microservicio lo refleja en el proximo aviso de ese trainer, no antes.
+- **El dashboard de Eureka no tiene autenticacion** (el enunciado no lo pide; en una red real se protege).
+- **Propagacion de Eureka:** hasta ~1 minuto desde que un servicio arranca hasta que los demas lo ven (ver arriba).
+- Los servicios de este repo no tienen Dockerfile ni docker-compose: se ejecutan como jars.
+
+## Estructura del repositorio
+
+```
+pom.xml                      POM padre: versiones (Spring Cloud, Resilience4j, jjwt, springdoc) y regla de cobertura
+scripts/
+  service-token.sh           fabrica un token de servicio para probar el microservicio a mano
+  verify-platform.sh         levanta los 3 servicios y verifica la plataforma completa
+discovery-server/            Eureka
+trainer-workload-service/    domain / repository / service / controller / dto / mapper / security / web.logging / config
+gym-crm/                     el servicio original + integration/workload (cliente, circuit breaker, notificador)
+```

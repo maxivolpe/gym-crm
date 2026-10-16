@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Hereda del POM padre de la plataforma (../pom.xml), que a su vez hereda de
+         spring-boot-starter-parent: del padre vienen la version de Java, las versiones de jjwt y
+         springdoc y la regla de cobertura; del BOM de Boot, las versiones de Spring, SLF4J/Logback,
+         JUnit, etc. groupId y version se heredan: aca solo se declara lo propio de este servicio. -->
+    <parent>
+        <groupId>com.gymcrm</groupId>
+        <artifactId>gym-platform</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>gym-crm</artifactId>
+    <packaging>jar</packaging>
+
+    <name>Gym CRM - Spring Boot</name>
+    <description>Gym CRM sobre Spring Boot: API REST, persistencia JPA, aspectos de logging via
+        Spring AOP, Actuator (health indicators y metricas Prometheus) y perfiles por entorno.</description>
+
+    <dependencies>
+        <!-- Nucleo de Spring Boot: contenedor IoC + inyeccion de dependencias + logging
+             (SLF4J + Logback vienen transitivos). Reemplaza a spring-context + slf4j-api +
+             logback-classic que se declaraban sueltos. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+
+        <!-- LA dependencia que pide la consigna del modulo de AOP. Trae spring-aop + aspectjweaver
+             y, por la autoconfiguracion de Boot (AopAutoConfiguration), habilita
+             @EnableAspectJAutoProxy solo: no hay que anotarlo a mano. Es lo que permite que
+             LoggingAspect intercepte los metodos marcados con las anotaciones. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+
+        <!-- LA dependencia que pide la consigna de este modulo (Task_Hibernate). Trae Hibernate
+             (el proveedor JPA), jakarta.persistence-api, spring-orm, spring-tx y el pool HikariCP.
+             Por la autoconfiguracion de Boot (DataSourceAutoConfiguration + HibernateJpaAutoConfiguration)
+             quedan listos sin XML: el DataSource, el EntityManagerFactory, un JpaTransactionManager
+             y el soporte de @Transactional por anotacion (Nota 15 del enunciado). Sobre esta base se
+             reescriben los DAO en memoria para que hablen con la BD via EntityManager (Fase 2). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- DBMS elegido (Nota 16: "Configure Hibernate for work with DBMS that you choose").
+             H2 en memoria: no requiere instalacion ni servidor, nace y muere con la app, y es el
+             mismo motor que usaran los tests de persistencia (@DataJpaTest). Scope runtime: solo
+             hace falta el driver al ejecutar, no al compilar. La version la fija el BOM de Boot. -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Testing: JUnit 5 + Mockito + AssertJ + spring-test + utilidades de test de Boot,
+             en un solo starter con versiones alineadas. Reemplaza junit-jupiter,
+             junit-platform-launcher, mockito-core, mockito-junit-jupiter y spring-test sueltos. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- LA dependencia de este modulo (Task_Rest): expone Tomcat embebido + Spring MVC
+             (@RestController, DispatcherServlet, HttpMessageConverter/Jackson) para levantar la
+             API REST sobre los services ya existentes. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <!-- Bean Validation (Hibernate Validator) para las anotaciones @NotBlank/@NotNull en los
+             DTO de request (Nota 4: "Implement required validation for each endpoint"). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- Documentacion de la API (Nota 19). Swagger 2 real (Springfox) es incompatible con
+             Boot 3 (nunca migro de javax a jakarta y perdio el shim de AntPathMatcher del que
+             dependia); springdoc-openapi es el reemplazo vigente: usa las mismas anotaciones
+             "Swagger" (paquete io.swagger.v3.oas.annotations, artifact swagger-annotations-jakarta)
+             pero describiendo OpenAPI 3, con una Swagger UI real en /swagger-ui.html. Version
+             pineada porque queda fuera del BOM de Boot. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        </dependency>
+
+        <!-- LA dependencia de este modulo (Task_Spring_Boot, punto 2): Actuator expone /actuator/health
+             (con los health indicators propios de com.gymcrm.actuator.health), /actuator/info y
+             /actuator/metrics, y trae Micrometer, la fachada de metricas sobre la que se registran
+             las metricas propias (@Counted/@Timed y el MeterBinder de usuarios activos). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- Punto 2.b: registro de Micrometer que publica las metricas en el formato de texto de
+             Prometheus en /actuator/prometheus (el endpoint que scrapea monitoring/prometheus.yml).
+             Sin este jar Actuator solo tiene el registro en memoria y el endpoint no existe.
+             Version gestionada por el BOM de Boot. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Punto 3 / Nota 2: dev, stg y prod usan PostgreSQL (local sigue en H2 en memoria). Scope
+             runtime: el codigo habla JPA, solo hace falta el driver al ejecutar. Version del BOM. -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- LA dependencia de este modulo (Task_Spring_Security): Spring Security (cadena de filtros,
+             AuthenticationManager/DaoAuthenticationProvider, PasswordEncoder con BCrypt, CORS y
+             logout). Con ella en el classpath Boot protege TODO por defecto; SecurityConfig define las
+             reglas propias (stateless + JWT) y reemplaza los defaults de sesion y formulario. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
+        <!-- JWT (Bearer token). jjwt se reparte en tres jars: la API se usa al compilar; la
+             implementacion y el soporte de Jackson solo hacen falta en runtime. La version la
+             fija el POM padre. -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- LA dependencia de este modulo (Task_Microservices, punto 5): cliente Eureka. Al arrancar,
+             gym-crm se anota en el discovery-server con su nombre (spring.application.name) y baja el
+             registro para poder encontrar a los demas servicios por nombre. Version del BOM de
+             Spring Cloud (POM padre). -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
+        </dependency>
+
+        <!-- Load balancer del lado del cliente: traduce "http://trainer-workload-service" en la direccion
+             de una instancia que Eureka tiene registrada. Ya llega transitivo por el cliente Eureka; se
+             declara aca porque el codigo de la integracion depende de el directamente. -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+        </dependency>
+
+        <!-- Circuit breaker (Task_Microservices, punto 6) y sus metricas en Micrometer/Prometheus. -->
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-circuitbreaker</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-micrometer</artifactId>
+        </dependency>
+
+        <!-- Utilidades de test de Spring Security (authentication(...), csrf()) para MockMvc. -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Empaqueta un jar ejecutable y habilita `mvn spring-boot:run` para la demo.
+                 build-info genera META-INF/build-info.properties: /actuator/info muestra con eso el
+                 artefacto, la version y la hora del build que esta corriendo. -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>build-info</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- JaCoCo: reporte y chequeo de cobertura de lineas >= 80%. Version y reglas se heredan
+                 del POM padre (pluginManagement): aca solo se activa el plugin. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

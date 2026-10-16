@@ -1,0 +1,22 @@
+<configuration>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <!-- %X{transactionId}: el id que TransactionIdFilter pone en el MDC al llegar cada request HTTP.
+                 gym-crm lo genera y lo manda en X-Transaction-Id; este servicio lo adopta, asi que el MISMO id
+                 aparece en los logs de los dos y una operacion se sigue con un solo grep. Al ser thread-local,
+                 sale solo en TODAS las lineas de ese hilo. -->
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [txId=%X{transactionId}] - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!--
+        El nivel de nuestro propio codigo (com.gymcrm) se define con logging.level.com.gymcrm en
+        application.properties (INFO por defecto, WORKLOAD_LOG_LEVEL para cambiarlo). Las librerias
+        se quedan en el nivel INFO del root.
+    -->
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+</configuration>
