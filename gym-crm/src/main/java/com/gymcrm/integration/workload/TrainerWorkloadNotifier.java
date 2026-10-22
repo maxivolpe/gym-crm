@@ -10,21 +10,22 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Avisa a trainer-workload-service DENTRO de la transaccion de negocio, con semantica estricta: el cambio en
- * gym-crm y el aviso se confirman juntos o ninguno se confirma.
+ * Publica los avisos para trainer-workload-service DENTRO de la transaccion de negocio, con semantica estricta: el cambio
+ * en gym-crm y la publicacion del aviso en el broker se confirman juntos o ninguno se confirma.
  *
  * <ul>
- *   <li>Si un aviso falla, la excepcion sale, Spring hace rollback de la base y el cliente recibe el error
+ *   <li>Si un aviso no se publica, la excepcion sale, Spring hace rollback de la base y el cliente recibe el error
  *       (503, 504 o 502): la operacion no se realizo.</li>
  *   <li>Como son <b>varios</b> avisos (borrar un trainee con N trainings manda N), puede fallar el 3 habiendo
- *       entregado ya 2. Esos 2 quedaron aplicados en el microservicio mientras la base hace rollback, asi que
- *       se <b>compensan</b>: se les manda el aviso inverso (un ADD que se entrego se deshace con un DELETE).
+ *       entregado ya 2. Esos 2 quedaron en la cola mientras la base hace rollback, asi que
+ *       se <b>compensan</b>: se publica el aviso inverso (un ADD publicado se deshace con un DELETE). Ambos viajan
+ *       con el mismo grupo (el trainer), asi que el consumidor los procesa en ese orden y las horas quedan en cero.
  *       Lo mismo si el rollback viene despues, p. ej. porque falla el commit.</li>
- *   <li>Solo se compensa lo que se CONFIRMO. Un aviso que dio timeout es ambiguo (puede haberse aplicado o no):
+ *   <li>Solo se compensa lo que el broker CONFIRMO. Un aviso sin confirmacion a tiempo es ambiguo (puede haberse aplicado o no):
  *       compensarlo a ciegas podria restar horas que nunca se sumaron. Ese caso se deja como ERROR en el log.</li>
  * </ul>
  *
- * <p>No es una transaccion distribuida (no existe una entre HTTP y una base): quedan dos ventanas chicas que
+ * <p>No es una transaccion distribuida (no existe una entre un broker y una base): quedan dos ventanas chicas que
  * se documentan, no se esconden: el timeout ambiguo, y que falle la propia compensacion (tambien queda como
  * ERROR, pidiendo correccion manual).</p>
  */
@@ -41,7 +42,7 @@ public class TrainerWorkloadNotifier {
 
     /**
      * Entrega los avisos en orden. Debe llamarse dentro de la transaccion de negocio, DESPUES de los cambios
-     * en la base (asi un error de base de datos se detecta antes de tocar al microservicio).
+     * en la base (asi un error de base de datos se detecta antes de tocar al broker).
      *
      * @throws WorkloadServiceException si algun aviso no se pudo confirmar
      */
@@ -73,8 +74,8 @@ public class TrainerWorkloadNotifier {
         try {
             client.send(notice);
         } catch (WorkloadTimeoutException unknownOutcome) {
-            log.error("RESULTADO DESCONOCIDO: el aviso {} de {} ({} min el {}) dio timeout; puede haberse aplicado o "
-                            + "no. Si el workload del trainer no coincide con sus trainings, revisarlo a mano",
+            log.error("RESULTADO DESCONOCIDO: el broker no confirmo el aviso {} de {} ({} min el {}); puede haber "
+                            + "quedado en la cola o no. Si el workload del trainer no coincide con sus trainings, revisarlo a mano",
                     notice.action(), notice.trainerUsername(), notice.durationMinutes(), notice.trainingDate());
             throw unknownOutcome;
         }
@@ -86,7 +87,7 @@ public class TrainerWorkloadNotifier {
             WorkloadNotice undo = delivered.get(i).inverse();
             try {
                 client.send(undo);
-                log.warn("Aviso compensado: {} de {} ({} min el {}) para deshacer el {} entregado antes del fallo",
+                log.warn("Aviso compensado: {} de {} ({} min el {}) para deshacer el {} publicado antes del fallo",
                         undo.action(), undo.trainerUsername(), undo.durationMinutes(), undo.trainingDate(),
                         delivered.get(i).action());
             } catch (RuntimeException failure) {
@@ -114,8 +115,8 @@ public class TrainerWorkloadNotifier {
             if (status == STATUS_ROLLED_BACK) {
                 compensate(delivered);
             } else if (status == STATUS_UNKNOWN) {
-                log.error("El resultado de la transaccion es DESCONOCIDO y ya se entregaron {} aviso(s) al "
-                        + "microservicio: verificar el workload de los trainers involucrados", delivered.size());
+                log.error("El resultado de la transaccion es DESCONOCIDO y ya se publicaron {} aviso(s) en "
+                        + "la cola: verificar el workload de los trainers involucrados", delivered.size());
             }
         }
     }

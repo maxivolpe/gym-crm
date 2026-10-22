@@ -22,14 +22,15 @@ logout y CORS.
 > [README de la raiz](../README.md)). Los comandos de este README se ejecutan **desde esta
 > carpeta** (`gym-crm/`); desde la raiz se construye con `mvn -pl gym-crm -am verify`.
 >
-> **Integracion con `trainer-workload-service`:** al agregar un training o borrar un trainee, `gym-crm` avisa al
-> microservicio y, si no se confirma, revierte la operacion (503/504/502). Por defecto esta **habilitada** y pide la
-> variable `SERVICE_JWT_SECRET` (el mismo valor que el microservicio) y que Eureka y el microservicio esten
-> levantados. Para correr `gym-crm` **solo**, como antes: `--gymcrm.integration.workload.enabled=false`. El detalle
-> (circuit breaker, compensacion, limitaciones) esta en el [README de la raiz](../README.md).
+> **Integracion con `trainer-workload-service` (Task_Messaging):** al agregar un training o borrar un trainee, `gym-crm`
+> publica un aviso en una cola de ActiveMQ y, si el **broker** no lo confirma, revierte la operacion (503/504/502). Ya no
+> llama al microservicio por HTTP, asi que no depende de que este vivo. Por defecto la integracion esta **habilitada** y pide
+> la variable `BROKER_PASSWORD` y un broker levantado (el modulo `message-broker`). Para correr `gym-crm` **solo**, como
+> antes: `--gymcrm.integration.workload.enabled=false`. El detalle (modo estricto, compensacion, perfiles, limitaciones)
+> esta en el [README de la raiz](../README.md).
 
 Requisitos: JDK 21 y Maven 3.6.3 o superior (no hay Maven Wrapper). Estos comandos arrancan `gym-crm` **solo**; para
-levantarlo junto al microservicio y a Eureka (modo completo, con `SERVICE_JWT_SECRET`) ver el
+levantarlo junto al broker y al microservicio (modo completo, con `BROKER_PASSWORD`) ver el
 [README de la raiz](../README.md#como-ejecutarlo).
 
 ```bash
@@ -96,6 +97,8 @@ en `application.properties`. Lo que cambia entre entornos es sobre todo la base 
 | Endpoints Actuator | health, info, metrics, prometheus | igual | igual | health, info, prometheus |
 | Detalle del health | completo | completo | completo | solo el estado de cada componente |
 | Umbral de latencia de la base | 500 ms | 300 ms | 250 ms | 200 ms |
+| Broker de mensajeria (`BROKER_URL`) | `tcp://localhost:61616` | igual, por defecto | **obligatoria** | **obligatoria** |
+| Timeout de envio al broker | 3 s | 5 s | 3 s | 2 s |
 
 - **Credenciales:** ningun password ni secreto esta en el repo. `dev`, `stg` y `prod` leen
   `DB_PASSWORD` y `JWT_SECRET` del entorno; `stg` y `prod` tampoco tienen host ni usuario por
@@ -105,6 +108,10 @@ en `application.properties`. Lo que cambia entre entornos es sobre todo la base 
   Sin ese chequeo Spring Boot dejaria el placeholder como texto literal e intentaria conectarse igual,
   con el host `${DB_HOST}`, el password `${DB_PASSWORD}` o, peor, **firmando los tokens con la clave
   literal `${JWT_SECRET}`**, un secreto publico.
+- **Broker (Task_Messaging):** con la integracion habilitada, TODOS los perfiles exigen `BROKER_PASSWORD` (la misma que usa el
+  `message-broker`), y `stg` y `prod` tambien `BROKER_URL`; `BROKER_USERNAME` es opcional (`gymcrm`). Con
+  `gymcrm.integration.workload.enabled=false` no se pide nada del broker. Se validan igual que `DB_PASSWORD`: si faltan, el
+  arranque se corta nombrando la variable.
 - **Esquema en stg/prod:** los datos sobreviven a los reinicios. Hibernate no toca el esquema y solo
   valida que coincida con las `@Entity`; lo crean los scripts idempotentes de `db/postgresql/`, que
   Spring ejecuta en cada arranque (`spring.sql.init`). `PostgresSchemaScriptsIntegrationTest` corre
@@ -150,6 +157,7 @@ Se suman a los de Boot (`db`, `diskSpace`, `ping`):
 |---|---|---|
 | `databaseLatency` | Cuanto tarda la base en entregar y validar una conexion, contra un umbral por entorno (`gymcrm.health.database.max-latency`). Boot ya informa si la base responde; este indicador mide ademas cuanto tarda. | `UP` dentro del umbral · `DEGRADED` (estado propio) por encima: la app sigue atendiendo y responde HTTP 200 · `DOWN` si no valida o falla la conexion: HTTP 503 |
 | `trainingTypeCatalog` | Que el catalogo constante `training_types` este sembrado: sin tipos no se puede registrar un trainer ni agendar un training, aunque la base este arriba. | `UP` con la cantidad de tipos · `DOWN` si esta vacio o la consulta falla |
+| `jms` | (De Boot) Que se pueda abrir una conexion con el broker de mensajeria. Sin broker, `gym-crm` no puede agregar trainings ni borrar trainees con trainings. Se apaga junto con la integracion (`gymcrm.integration.workload.enabled=false`). | `UP` · `DOWN` si no se puede conectar: HTTP 503 |
 
 ```json
 {"status":"UP","components":{
@@ -473,12 +481,14 @@ filtro y no un controller, asi que se agrega a la documentacion a mano (`OpenApi
 mvn test
 ```
 
-- **590 tests:** unitarios (Mockito), de slice de controllers (`@WebMvcTest` + `MockMvc`) y de
+- **617 tests:** unitarios (Mockito), de slice de controllers (`@WebMvcTest` + `MockMvc`) y de
   integracion sobre el contexto real (`SecurityIntegrationTest`, `RestApiIntegrationTest`,
-  `ActuatorIntegrationTest`, `GymCrmIntegrationTest`, `ConsoleRunnerTest`, `WorkloadIntegrationTest`).
-- **Integracion con trainer-workload-service:** `HttpTrainerWorkloadClientTest` y `WorkloadIntegrationTest` usan un
-  servidor HTTP real (`FakeWorkloadServer`) para provocar timeouts, caidas y 5xx, y verifican el rollback, la
-  compensacion y el circuit breaker. `NoServerErrorsFuzzTest` exige que ninguna entrada hostil produzca un 5xx.
+  `ActuatorIntegrationTest`, `GymCrmIntegrationTest`, `ConsoleRunnerTest`, `WorkloadMessagingIntegrationTest`).
+- **Integracion con trainer-workload-service:** `JmsTrainerWorkloadClientBrokerTest` y `WorkloadMessagingIntegrationTest` usan un
+  broker ActiveMQ REAL dentro de la JVM (`EmbeddedTestBroker`) para leer lo que llega a la cola y provocar timeouts de
+  confirmacion, caidas y credenciales rechazadas; verifican el rollback, la compensacion y la reconexion.
+  `WorkloadBrokerDownIntegrationTest` verifica el 503 con el broker caido. `NoServerErrorsFuzzTest` exige que ninguna entrada
+  hostil produzca un 5xx.
 - `SecurityIntegrationTest` prueba cada requisito del modulo de seguridad de punta a punta, con un
   **reloj controlable** (nadie espera 5 minutos): matriz de endpoints publicos y protegidos, 401 en
   formato ProblemDetail con `transactionId`, token adulterado / de otra clave / `alg=none` / vencido,
@@ -487,7 +497,7 @@ mvn test
 - `RestApiIntegrationTest` recorre la API completa sin mocks: los 17 endpoints y las notas del PDF
   (cascade delete, autenticacion antes de resolver referencias, ausencia de passwords y tokens en los
   logs, Swagger con sus endpoints y codigos). Cada clase de integracion usa su propia base H2.
-- **Cobertura JaCoCo:** 98,6% de lineas (el build exige un minimo de 80%); las clases de seguridad
+- **Cobertura JaCoCo:** 98,6 % de lineas (el build exige un minimo de 80%); las clases de seguridad
   estan al 100%. Reporte en `target/site/jacoco/index.html` despues de `mvn test`.
 - Los tests son independientes: la suite pasa con orden aleatorio de metodos y de clases.
 
@@ -509,6 +519,7 @@ src/main/java/com/gymcrm
   actuator/health/   DatabaseLatencyHealthIndicator, TrainingTypeCatalogHealthIndicator
   actuator/metrics/  MetricNames, ActiveUsersMetrics (gauge)
   config/        OpenApiConfig, StartupEnvironmentLogger, RequiredSettingsValidator
+  integration/workload/  publicacion de avisos en la cola: JmsTrainerWorkloadClient, TrainerWorkloadNotifier (compensacion), WorkloadMessagingConfig
   aspect/        LoggingAspect (modulo AOP)
   facade/, console/  demo de consola (opt-in)
 src/main/resources

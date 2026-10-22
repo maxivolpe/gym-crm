@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.gymcrm</groupId>
+        <artifactId>gym-platform</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>message-broker</artifactId>
+    <packaging>jar</packaging>
+
+    <name>Message Broker (ActiveMQ)</name>
+    <description>Broker de mensajeria (ActiveMQ Classic) de la plataforma Gym: gym-crm publica avisos en una cola
+        y trainer-workload-service los consume, sin llamarse directamente (Task_Messaging).</description>
+
+    <dependencies>
+        <!-- Arranque, logging y @ConfigurationProperties. Sin servidor web: el broker habla su propio
+             protocolo (OpenWire sobre TCP) y no necesita Tomcat. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+
+        <!-- El broker en si (BrokerService, plugins de seguridad, politicas de colas). Version fijada por el
+             BOM de Spring Boot; trae activemq-client, que tambien usan los tests para conectarse. -->
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-broker</artifactId>
+        </dependency>
+
+        <!-- Clases de seguridad que usa la autenticacion del broker (GroupPrincipal, etc.): el plugin de
+             usuario y password las necesita en runtime aunque viva en activemq-broker. -->
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-jaas</artifactId>
+        </dependency>
+
+        <!-- Persistencia en disco (KahaDB): los mensajes PERSISTENT sobreviven a un reinicio del broker. -->
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-kahadb-store</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+
+            <!-- Version y regla de cobertura (>= 80% de lineas) heredadas del POM padre. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

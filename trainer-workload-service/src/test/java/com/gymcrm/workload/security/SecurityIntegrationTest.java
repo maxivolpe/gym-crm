@@ -27,15 +27,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * La seguridad con la aplicacion completa y tokens REALES firmados con el secreto de los tests: que se
- * rechaza cada tipo de token invalido, que cada scope abre solo lo suyo y que lo publico sigue publico.
+ * rechaza cada tipo de token invalido, que el scope de consulta abre lo suyo y que lo publico sigue publico.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class SecurityIntegrationTest {
 
-    private static final String BODY = """
-            {"trainerUsername":"John.Doe","trainerFirstName":"John","trainerLastName":"Doe",
-             "isActive":true,"trainingDate":"2026-10-16","trainingDuration":60,"actionType":"ADD"}""";
+    private static final String SUMMARY = "/api/trainer-workloads/John.Doe";
 
     /** Cada constante es un token con UN defecto distinto. */
     enum RejectedToken {
@@ -71,9 +69,9 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("sin token, un POST responde 401 con un ProblemDetail y la cabecera WWW-Authenticate")
-    void sinToken_post_responde401() throws Exception {
-        mockMvc.perform(post("/api/trainer-workloads").contentType(MediaType.APPLICATION_JSON).content(BODY))
+    @DisplayName("sin token, una consulta responde 401 con un ProblemDetail y la cabecera WWW-Authenticate")
+    void sinToken_responde401() throws Exception {
+        mockMvc.perform(get(SUMMARY))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
@@ -81,81 +79,61 @@ class SecurityIntegrationTest {
                 .andExpect(jsonPath("$.detail").value(RestAuthenticationEntryPoint.DETAIL));
     }
 
-    @Test
-    @DisplayName("sin token, un GET tambien responde 401")
-    void sinToken_get_responde401() throws Exception {
-        mockMvc.perform(get("/api/trainer-workloads/John.Doe"))
-                .andExpect(status().isUnauthorized());
-    }
-
     @ParameterizedTest
     @EnumSource(RejectedToken.class)
-    @DisplayName("un token roto de cualquiera de estas formas responde 401 en el POST y en el GET, sin eco del token")
+    @DisplayName("un token roto de cualquiera de estas formas responde 401 en las dos consultas, sin eco del token")
     void tokenInvalido_responde401(RejectedToken kind) throws Exception {
         String token = kind.factory.apply(tokens);
 
-        mockMvc.perform(post("/api/trainer-workloads").with(TestTokens.bearer(token))
-                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+        mockMvc.perform(get(SUMMARY).with(TestTokens.bearer(token)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.detail").value(RestAuthenticationEntryPoint.DETAIL))
                 .andExpect(content().string(not(containsString(token))));
-        mockMvc.perform(get("/api/trainer-workloads/John.Doe").with(TestTokens.bearer(token)))
+        mockMvc.perform(get(SUMMARY + "/years/2026/months/10").with(TestTokens.bearer(token)))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     @DisplayName("un token valido pero pasado por la URL (?access_token=) no se acepta")
     void tokenEnLaUrl_noSeAcepta() throws Exception {
-        mockMvc.perform(get("/api/trainer-workloads/John.Doe").param("access_token", tokens.reader()))
+        mockMvc.perform(get(SUMMARY).param("access_token", tokens.reader()))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     @DisplayName("otro esquema de autenticacion (Basic) no se acepta")
     void autenticacionBasic_noSeAcepta() throws Exception {
-        mockMvc.perform(get("/api/trainer-workloads/John.Doe")
-                        .header(HttpHeaders.AUTHORIZATION, "Basic am9objpzZWNyZXQ="))
+        mockMvc.perform(get(SUMMARY).header(HttpHeaders.AUTHORIZATION, "Basic am9objpzZWNyZXQ="))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("un token de solo lectura no puede registrar avisos: 403")
-    void scopeDeLectura_enPost_responde403() throws Exception {
-        mockMvc.perform(post("/api/trainer-workloads").with(tokens.asReader())
-                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+    @DisplayName("un token valido con otro scope (p. ej. el workload:write que ya no existe) no puede consultar: 403")
+    void otroScope_responde403() throws Exception {
+        mockMvc.perform(get(SUMMARY).with(TestTokens.bearer(tokens.valid("workload:write"))))
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.detail").value(RestAccessDeniedHandler.DETAIL));
-    }
-
-    @Test
-    @DisplayName("un token de solo escritura no puede consultar: 403")
-    void scopeDeEscritura_enGet_responde403() throws Exception {
-        mockMvc.perform(get("/api/trainer-workloads/John.Doe").with(tokens.asWriter()))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/trainer-workloads/John.Doe/years/2026/months/10").with(tokens.asWriter()))
+        mockMvc.perform(get(SUMMARY + "/years/2026/months/10")
+                        .with(TestTokens.bearer(tokens.valid("workload:write"))))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     @DisplayName("un token valido sin ningun scope no puede hacer nada de negocio: 403")
     void tokenSinScopes_responde403() throws Exception {
-        mockMvc.perform(post("/api/trainer-workloads").with(TestTokens.bearer(tokens.valid("")))
-                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+        mockMvc.perform(get(SUMMARY).with(TestTokens.bearer(tokens.valid(""))))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    @DisplayName("un token con varios scopes alcanza para las dos operaciones")
-    void tokenConAmbosScopes_puedeTodo() throws Exception {
-        String both = tokens.valid(WorkloadScopes.WRITE + " " + WorkloadScopes.READ);
+    @DisplayName("un token con varios scopes alcanza si uno es workload:read")
+    void tokenConVariosScopes_conRead_alcanza() throws Exception {
+        String several = tokens.valid("otro:scope " + WorkloadScopes.READ);
 
-        mockMvc.perform(post("/api/trainer-workloads").with(TestTokens.bearer(both))
-                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
-                .andExpect(status().isOk());
-        mockMvc.perform(get("/api/trainer-workloads/John.Doe").with(TestTokens.bearer(both)))
-                .andExpect(status().isOk());
+        // Llega al controller: 404 de negocio (el trainer no existe), no 401 ni 403.
+        mockMvc.perform(get(SUMMARY).with(TestTokens.bearer(several))).andExpect(status().isNotFound());
     }
 
     @Test
@@ -163,6 +141,16 @@ class SecurityIntegrationTest {
     void scopeCorrecto_llegaAlControlador() throws Exception {
         mockMvc.perform(get("/api/trainer-workloads/Nadie.Existe.Seguro").with(tokens.asReader()))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("la API ya no recibe avisos: un POST sin token responde 401 y con token valido no es un exito")
+    void postDeAvisos_yaNoSeAcepta() throws Exception {
+        mockMvc.perform(post("/api/trainer-workloads").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/trainer-workloads").with(tokens.asReader())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().is4xxClientError());
     }
 
     @Test
@@ -188,7 +176,7 @@ class SecurityIntegrationTest {
         // Si el handler lo volcara a la respuesta o al mensaje de excepcion, aparecerian en el cuerpo.
         String token = tokens.expired();
 
-        String body = mockMvc.perform(get("/api/trainer-workloads/John.Doe").with(TestTokens.bearer(token)))
+        String body = mockMvc.perform(get(SUMMARY).with(TestTokens.bearer(token)))
                 .andExpect(status().isUnauthorized())
                 .andReturn().getResponse().getContentAsString();
 

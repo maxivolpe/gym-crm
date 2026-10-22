@@ -1,9 +1,8 @@
 package com.gymcrm.integration.workload;
 
 /**
- * El aviso NO se entrego: no hay ninguna instancia registrada en Eureka, la conexion fue rechazada, el
- * servicio contesto 503 o el circuit breaker esta abierto (y ni siquiera se intento). Como nunca llego al
- * microservicio, no hay nada que compensar. Se traduce a 503.
+ * El aviso NO se publico: el broker de mensajeria no esta disponible (conexion rechazada, host desconocido) o no tiene
+ * recursos. Como nunca llego a la cola, no hay nada que compensar. Se traduce a 503.
  */
 public class WorkloadUnavailableException extends WorkloadServiceException {
 

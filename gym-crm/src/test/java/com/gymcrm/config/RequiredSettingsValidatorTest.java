@@ -67,4 +67,47 @@ class RequiredSettingsValidatorTest {
 
         assertDoesNotThrow(() -> validate(environment));
     }
+
+    private static MockEnvironment messagingEnvironment() {
+        return new MockEnvironment()
+                .withProperty("spring.activemq.broker-url", "${BROKER_URL}")
+                .withProperty("spring.activemq.user", "gymcrm")
+                .withProperty("spring.activemq.password", "${BROKER_PASSWORD}");
+    }
+
+    @Test
+    void conLaMensajeriaHabilitada_faltarElBrokerCortaElArranqueNombrandoLasVariables() {
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> validate(messagingEnvironment()));
+
+        assertTrue(error.getMessage().contains("BROKER_URL"));
+        assertTrue(error.getMessage().contains("BROKER_PASSWORD"));
+    }
+
+    @Test
+    void conLaMensajeriaHabilitada_conLasVariablesDefinidas_noFalla() {
+        MockEnvironment environment = messagingEnvironment()
+                .withProperty("BROKER_URL", "tcp://broker.internal:61616")
+                .withProperty("BROKER_PASSWORD", "secreto-del-broker");
+
+        assertDoesNotThrow(() -> validate(environment));
+    }
+
+    @Test
+    void conLaMensajeriaApagada_noSePidenLasCredencialesDelBroker() {
+        MockEnvironment environment = messagingEnvironment()
+                .withProperty("gymcrm.integration.workload.enabled", "false");
+
+        assertDoesNotThrow(() -> validate(environment));
+    }
+
+    @Test
+    void elMensajeNuncaIncluyeElPasswordDelBroker() {
+        MockEnvironment environment = messagingEnvironment().withProperty("BROKER_PASSWORD", "secreto-del-broker");
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> validate(environment));
+
+        assertFalse(error.getMessage().contains("secreto-del-broker"));
+        assertTrue(error.getMessage().contains("BROKER_URL"));
+    }
 }

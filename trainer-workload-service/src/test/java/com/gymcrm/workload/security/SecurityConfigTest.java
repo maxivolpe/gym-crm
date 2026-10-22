@@ -53,12 +53,12 @@ class SecurityConfigTest {
     void decoder_aceptaUnTokenValido() {
         JwtDecoder decoder = new SecurityConfig().jwtDecoder(properties);
 
-        Jwt jwt = decoder.decode(TestTokens.from(properties).writer());
+        Jwt jwt = decoder.decode(TestTokens.from(properties).reader());
 
         assertThat(jwt.getSubject()).isEqualTo("gym-crm");
         assertThat(jwt.getClaimAsString("iss")).isEqualTo("gym-crm");
         assertThat(jwt.getAudience()).containsExactly("trainer-workload-service");
-        assertThat(jwt.<String>getClaim("scope")).isEqualTo(WorkloadScopes.WRITE);
+        assertThat(jwt.<String>getClaim("scope")).isEqualTo(WorkloadScopes.READ);
     }
 
     @Test
@@ -68,7 +68,7 @@ class SecurityConfigTest {
         ServiceJwtProperties otherSecret = new ServiceJwtProperties("otro-secreto-distinto-0123456789-abcdefghij",
                 "gym-crm", "trainer-workload-service");
 
-        assertThatThrownBy(() -> decoder.decode(TestTokens.from(otherSecret).writer()))
+        assertThatThrownBy(() -> decoder.decode(TestTokens.from(otherSecret).reader()))
                 .isInstanceOf(BadJwtException.class);
     }
 

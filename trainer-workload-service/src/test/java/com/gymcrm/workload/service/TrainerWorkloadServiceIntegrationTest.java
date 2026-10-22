@@ -49,7 +49,7 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("un ADD crea el trainer con las horas de su mes")
     void add_creaElTrainerConSuMes() {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 60));
+        apply(notice(ActionType.ADD, OCT_16, 60));
 
         TrainerWorkloadResponse response = service.getWorkload(username);
 
@@ -64,9 +64,9 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("varios ADD del mismo mes se acumulan y los de otro mes van aparte")
     void add_acumulaPorMes() {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 60));
-        service.updateWorkload(notice(ActionType.ADD, OCT_30, 30));
-        service.updateWorkload(notice(ActionType.ADD, NOV_02, 45));
+        apply(notice(ActionType.ADD, OCT_16, 60));
+        apply(notice(ActionType.ADD, OCT_30, 30));
+        apply(notice(ActionType.ADD, NOV_02, 45));
 
         assertThat(minutesOf(2026, 10)).isEqualTo(90);
         assertThat(minutesOf(2026, 11)).isEqualTo(45);
@@ -77,9 +77,9 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("un DELETE resta la duracion del mes del training")
     void delete_restaDelMes() {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 90));
+        apply(notice(ActionType.ADD, OCT_16, 90));
 
-        service.updateWorkload(notice(ActionType.DELETE, OCT_30, 30));
+        apply(notice(ActionType.DELETE, OCT_30, 30));
 
         assertThat(minutesOf(2026, 10)).isEqualTo(60);
     }
@@ -87,9 +87,9 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("si un DELETE deja el mes en cero, el mes desaparece del resumen pero el trainer queda")
     void delete_hastaCero_quitaElMes() {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 60));
+        apply(notice(ActionType.ADD, OCT_16, 60));
 
-        service.updateWorkload(notice(ActionType.DELETE, OCT_16, 60));
+        apply(notice(ActionType.DELETE, OCT_16, 60));
 
         assertThat(service.getWorkload(username).years()).isEmpty();
         assertThat(minutesOf(2026, 10)).isZero();
@@ -98,9 +98,9 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("un DELETE de mas no deja el mes en negativo ni falla")
     void delete_deMas_dejaCero() {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 30));
+        apply(notice(ActionType.ADD, OCT_16, 30));
 
-        service.updateWorkload(notice(ActionType.DELETE, OCT_16, 100));
+        apply(notice(ActionType.DELETE, OCT_16, 100));
 
         assertThat(minutesOf(2026, 10)).isZero();
     }
@@ -108,7 +108,7 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("un DELETE de un trainer desconocido se ignora y no crea nada")
     void delete_deTrainerDesconocido_noCreaNada() {
-        service.updateWorkload(notice(ActionType.DELETE, OCT_16, 60));
+        apply(notice(ActionType.DELETE, OCT_16, 60));
 
         assertThatThrownBy(() -> service.getWorkload(username))
                 .isInstanceOf(TrainerWorkloadNotFoundException.class);
@@ -117,8 +117,8 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("el ultimo aviso manda: se actualizan nombre y estado del trainer")
     void ultimoAviso_actualizaLosDatosDelTrainer() {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 60));
-        service.updateWorkload(new WorkloadUpdateRequest(username, "Johnny", "Smith", false, OCT_16, 10,
+        apply(notice(ActionType.ADD, OCT_16, 60));
+        apply(new WorkloadUpdateRequest(username, "Johnny", "Smith", false, OCT_16, 10,
                 ActionType.ADD));
 
         TrainerWorkloadResponse response = service.getWorkload(username);
@@ -132,7 +132,7 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("un mes sin entrenamientos da 0 y un trainer desconocido da NotFound")
     void consultaMensual_mesSinHorasYTrainerDesconocido() {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 60));
+        apply(notice(ActionType.ADD, OCT_16, 60));
 
         assertThat(minutesOf(2027, 3)).isZero();
         assertThatThrownBy(() -> service.getMonthlyWorkload("Nadie.Existe", 2026, 10))
@@ -153,7 +153,7 @@ class TrainerWorkloadServiceIntegrationTest {
         for (int round = 0; round < rounds; round++) {
             username = "trainer." + UUID.randomUUID();
 
-            runConcurrently(notices, n -> service.updateWorkload(
+            runConcurrently(notices, n -> apply(
                     notice(ActionType.ADD, n % 2 == 0 ? OCT_16 : NOV_02, 10)));
 
             assertThat(minutesOf(2026, 10)).as("octubre, ronda %d", round).isEqualTo(notices / 2 * 10);
@@ -164,13 +164,18 @@ class TrainerWorkloadServiceIntegrationTest {
     @Test
     @DisplayName("ADD y DELETE simultaneos sobre el mismo trainer dejan el total exacto")
     void addYDeleteSimultaneos_dejanElTotalExacto() throws Exception {
-        service.updateWorkload(notice(ActionType.ADD, OCT_16, 1000));
+        apply(notice(ActionType.ADD, OCT_16, 1000));
 
         // Los pares (ADD, DELETE) se compensan entre si: el total tiene que volver a 1000.
-        runConcurrently(20, n -> service.updateWorkload(
+        runConcurrently(20, n -> apply(
                 notice(n % 2 == 0 ? ActionType.ADD : ActionType.DELETE, OCT_16, 10)));
 
         assertThat(minutesOf(2026, 10)).isEqualTo(1000);
+    }
+
+    /** Un aviso como el que llega por la cola: con el id propio de un mensaje (cada llamada es un mensaje distinto). */
+    private void apply(WorkloadUpdateRequest notice) {
+        service.updateWorkload(notice, "ID:test-" + UUID.randomUUID());
     }
 
     private int minutesOf(int year, int month) {

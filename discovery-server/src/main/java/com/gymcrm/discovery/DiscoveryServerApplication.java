@@ -13,6 +13,9 @@ import org.springframework.cloud.netflix.eureka.server.EnableEurekaServer;
  * escritos a mano. Solo informa quien esta vivo; elegir a cual de las instancias llamar lo hace el
  * load balancer del lado del cliente.</p>
  *
+ * <p>Desde Task_Messaging, gym-crm y trainer-workload-service ya no se llaman por HTTP (se comunican por una cola de
+ * ActiveMQ), asi que el registro es informativo: sigue mostrando quien esta vivo, pero ninguna llamada depende de el.</p>
+ *
  * <p>No tiene logica propia: {@link EnableEurekaServer} activa el registro y su API REST
  * ({@code /eureka/apps}) y el dashboard. La configuracion esta en {@code application.properties}.</p>
  */

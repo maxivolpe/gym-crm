@@ -67,6 +67,14 @@
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
         </dependency>
 
+        <!-- LA dependencia de este modulo (Task_Messaging): Spring JMS (@JmsListener, JmsTemplate) + el cliente de ActiveMQ
+             Classic. Boot autoconfigura la conexion a partir de spring.activemq.* y el contenedor que consume la cola. Este
+             servicio ya NO recibe los avisos por HTTP: los retira de la cola cuando puede, aunque gym-crm no este vivo. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-activemq</artifactId>
+        </dependency>
+
         <!-- Swagger UI (contrato de la API) -->
         <dependency>
             <groupId>org.springdoc</groupId>
@@ -76,6 +84,19 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Broker ActiveMQ REAL dentro de la JVM del test (puerto libre, sin disco, con la misma politica de DLQ que el
+             message-broker): los tests publican de verdad y verifican lo que el consumidor hace con cada mensaje. -->
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-broker</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-jaas</artifactId>
             <scope>test</scope>
         </dependency>
 

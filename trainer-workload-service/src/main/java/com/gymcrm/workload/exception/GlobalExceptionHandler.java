@@ -2,9 +2,7 @@ package com.gymcrm.workload.exception;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -14,14 +12,10 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.firewall.RequestRejectedException;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
-
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * Traduce cada error a una respuesta {@link ProblemDetail} (RFC 9457) con el codigo HTTP que corresponde y el
@@ -42,25 +36,6 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(TrainerWorkloadNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleNotFound(TrainerWorkloadNotFoundException ex) {
         return respond(HttpStatus.NOT_FOUND, ex.getMessage());
-    }
-
-    /** El reintento del servicio tambien choco: dos avisos del mismo trainer se pisaron. */
-    @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity<ProblemDetail> handleDataIntegrity(DataIntegrityViolationException ex) {
-        log.warn("Conflicto de datos al registrar el aviso: {}", ex.getClass().getSimpleName());
-        log.debug("Detalle del conflicto", ex);
-        return respond(HttpStatus.CONFLICT,
-                "El aviso choco con otro simultaneo del mismo trainer; se puede reintentar");
-    }
-
-    /** Bloqueo no obtenido a tiempo: el servicio esta ocupado, no roto. */
-    @ExceptionHandler(ConcurrencyFailureException.class)
-    public ResponseEntity<ProblemDetail> handleConcurrencyFailure(ConcurrencyFailureException ex) {
-        log.warn("No se pudo obtener el bloqueo del trainer: {}", ex.getClass().getSimpleName());
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .header(HttpHeaders.RETRY_AFTER, "1")
-                .body(ProblemDetails.of(HttpStatus.SERVICE_UNAVAILABLE,
-                        "El servicio esta ocupado; reintente en unos segundos"));
     }
 
     /**
@@ -93,33 +68,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .body(ProblemDetails.of(HttpStatus.INTERNAL_SERVER_ERROR, "Ocurrio un error inesperado"));
     }
 
-    /** Agrega al 400 de Bean Validation que campo fallo y por que. */
-    @Override
-    protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
-            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Validacion fallida");
-        Map<String, String> fieldErrors = new LinkedHashMap<>();
-        ex.getBindingResult().getFieldErrors()
-                .forEach(error -> fieldErrors.put(error.getField(), error.getDefaultMessage()));
-        problem.setProperty("errors", fieldErrors);
-        return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
-    }
-
-    /** Punto unico donde toda respuesta de error de Spring MVC (la de la clase base o la nuestra) recibe el transactionId. */
+    /**
+     * Punto unico donde toda respuesta de error de Spring MVC (la de la clase base o la nuestra) recibe el transactionId.
+     * Se agrega sobre la respuesta que ARMA la clase base: en varios errores (parametro de ruta invalido, metodo o tipo de
+     * contenido no soportado...) esa clase llega aca con el cuerpo en null y lo crea recien en su implementacion, asi que
+     * mirar solo el cuerpo recibido dejaba esas respuestas sin id.
+     */
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
             HttpStatusCode statusCode, WebRequest request) {
-        if (body instanceof ProblemDetail problemDetail) {
-            ProblemDetails.withTransactionId(problemDetail);
-        }
+        ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        ProblemDetail problemDetail = response != null && response.getBody() instanceof ProblemDetail found
+                ? ProblemDetails.withTransactionId(found) : null;
         if (statusCode.is5xxServerError()) {
             log.error("Error de Spring MVC sin mapear especificamente", ex);
         } else {
             // Nunca ex.getMessage(): en errores de parseo incluye fragmentos del cuerpo recibido.
-            String detail = body instanceof ProblemDetail problemDetail ? problemDetail.getDetail() : null;
-            log.warn("Request rechazado ({}): {} [{}]", statusCode.value(), detail, ex.getClass().getSimpleName());
+            log.warn("Request rechazado ({}): {} [{}]", statusCode.value(),
+                    problemDetail == null ? null : problemDetail.getDetail(), ex.getClass().getSimpleName());
         }
-        return super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        return response;
     }
 
     private ResponseEntity<ProblemDetail> respond(HttpStatus status, String detail) {

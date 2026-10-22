@@ -19,9 +19,9 @@ import java.util.regex.Pattern;
  * pone en el MDC de SLF4J, de modo que aparece solo en TODAS las lineas de log de ese hilo.
  *
  * <p><b>La diferencia con gym-crm:</b> aca el id NO se genera siempre. Si el request trae
- * {@code X-Transaction-Id} (lo manda gym-crm, que es quien origina la transaccion), se ADOPTA: asi el mismo
- * id queda en los logs de los dos servicios y una operacion se puede seguir de punta a punta con un solo
- * {@code grep}. Si no trae ninguno (alguien llama directo al microservicio), se genera uno.</p>
+ * {@code X-Transaction-Id}, se ADOPTA: asi quien consulta puede seguir su request en los logs con un solo {@code grep}.
+ * Si no trae ninguno, se genera uno. (Los avisos de gym-crm ya no llegan por HTTP: viajan por la cola con el id como
+ * propiedad del mensaje, y {@code WorkloadMessageListener} lo adopta con la misma regla.)</p>
  *
  * <p>Como el valor viene de afuera y termina escrito en los logs, solo se acepta si tiene la forma de un
  * identificador (letras, numeros y guiones, de 8 a 64 caracteres). Cualquier otra cosa, p. ej. saltos de
@@ -54,7 +54,7 @@ public class TransactionIdFilter extends OncePerRequestFilter {
         }
     }
 
-    static String adoptOrGenerate(String incoming) {
+    public static String adoptOrGenerate(String incoming) {
         if (incoming != null && VALID_ID.matcher(incoming).matches()) {
             return incoming;
         }

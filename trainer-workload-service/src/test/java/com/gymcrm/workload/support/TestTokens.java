@@ -44,11 +44,6 @@ public final class TestTokens {
 
     // ---- tokens validos -------------------------------------------------------------------------
 
-    /** Token que puede registrar avisos (scope workload:write). */
-    public String writer() {
-        return valid(WorkloadScopes.WRITE);
-    }
-
     /** Token que solo puede consultar (scope workload:read). */
     public String reader() {
         return valid(WorkloadScopes.READ);
@@ -62,40 +57,40 @@ public final class TestTokens {
     // ---- tokens que el servicio tiene que rechazar (401) ---------------------------------------
 
     public String expired() {
-        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.WRITE, Instant.now().minusSeconds(600),
+        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.READ, Instant.now().minusSeconds(600),
                 secret, JWSAlgorithm.HS256);
     }
 
     public String wrongIssuer() {
-        return build("otro-emisor", List.of(audience), SERVICE, WorkloadScopes.WRITE,
+        return build("otro-emisor", List.of(audience), SERVICE, WorkloadScopes.READ,
                 Instant.now().plusSeconds(120), secret, JWSAlgorithm.HS256);
     }
 
     public String wrongAudience() {
-        return build(issuer, List.of("otro-servicio"), SERVICE, WorkloadScopes.WRITE,
+        return build(issuer, List.of("otro-servicio"), SERVICE, WorkloadScopes.READ,
                 Instant.now().plusSeconds(120), secret, JWSAlgorithm.HS256);
     }
 
     /** Como un token de usuario de gym-crm: firmado y con emisor correcto, pero sin destinatario. */
     public String withoutAudience() {
-        return build(issuer, null, SERVICE, WorkloadScopes.WRITE, Instant.now().plusSeconds(120), secret,
+        return build(issuer, null, SERVICE, WorkloadScopes.READ, Instant.now().plusSeconds(120), secret,
                 JWSAlgorithm.HS256);
     }
 
     /** Sin vencimiento valdria para siempre. */
     public String withoutExpiration() {
-        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.WRITE, null, secret, JWSAlgorithm.HS256);
+        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.READ, null, secret, JWSAlgorithm.HS256);
     }
 
     public String withoutSubject() {
-        return build(issuer, List.of(audience), null, WorkloadScopes.WRITE, Instant.now().plusSeconds(120), secret,
+        return build(issuer, List.of(audience), null, WorkloadScopes.READ, Instant.now().plusSeconds(120), secret,
                 JWSAlgorithm.HS256);
     }
 
     /** Todo correcto salvo la clave de firma: lo que fabricaria alguien que no conoce el secreto. */
     public String signedWithOtherKey() {
         byte[] other = "otra-clave-que-no-es-la-del-servicio-0123456789".getBytes(StandardCharsets.UTF_8);
-        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.WRITE, Instant.now().plusSeconds(120),
+        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.READ, Instant.now().plusSeconds(120),
                 other, JWSAlgorithm.HS256);
     }
 
@@ -104,13 +99,13 @@ public final class TestTokens {
         byte[] longKey = new byte[secret.length * 2];
         System.arraycopy(secret, 0, longKey, 0, secret.length);
         System.arraycopy(secret, 0, longKey, secret.length, secret.length);
-        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.WRITE, Instant.now().plusSeconds(120),
+        return build(issuer, List.of(audience), SERVICE, WorkloadScopes.READ, Instant.now().plusSeconds(120),
                 longKey, JWSAlgorithm.HS384);
     }
 
     /** El clasico {@code alg=none}: un token sin firma que dice ser valido. */
     public String unsigned() {
-        return new PlainJWT(claims(issuer, List.of(audience), SERVICE, WorkloadScopes.WRITE,
+        return new PlainJWT(claims(issuer, List.of(audience), SERVICE, WorkloadScopes.READ,
                 Instant.now().plusSeconds(120))).serialize();
     }
 
@@ -119,10 +114,6 @@ public final class TestTokens {
     }
 
     // ---- para MockMvc -----------------------------------------------------------------------------
-
-    public RequestPostProcessor asWriter() {
-        return bearer(writer());
-    }
 
     public RequestPostProcessor asReader() {
         return bearer(reader());

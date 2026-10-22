@@ -1,12 +1,14 @@
 package com.gymcrm.workload.service;
 
 import com.gymcrm.workload.domain.ActionType;
+import com.gymcrm.workload.domain.ProcessedMessage;
 import com.gymcrm.workload.domain.TrainerWorkload;
 import com.gymcrm.workload.dto.MonthlyWorkloadResponse;
 import com.gymcrm.workload.dto.TrainerWorkloadResponse;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
 import com.gymcrm.workload.exception.TrainerWorkloadNotFoundException;
 import com.gymcrm.workload.mapper.TrainerWorkloadMapper;
+import com.gymcrm.workload.repository.ProcessedMessageRepository;
 import com.gymcrm.workload.repository.TrainerWorkloadRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +18,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
 import java.time.YearMonth;
 import java.util.Optional;
 
@@ -31,12 +34,24 @@ public class TrainerWorkloadServiceImpl implements TrainerWorkloadService {
     private static final Logger log = LoggerFactory.getLogger(TrainerWorkloadServiceImpl.class);
 
     private final TrainerWorkloadRepository repository;
+    private final ProcessedMessageRepository processedMessages;
     private final TransactionTemplate transaction;
 
     public TrainerWorkloadServiceImpl(TrainerWorkloadRepository repository,
+                                      ProcessedMessageRepository processedMessages,
                                       PlatformTransactionManager transactionManager) {
         this.repository = repository;
+        this.processedMessages = processedMessages;
         this.transaction = new TransactionTemplate(transactionManager);
+    }
+
+    /**
+     * Aplica el aviso de un mensaje UNA sola vez, aunque el broker lo entregue varias: si su id ya esta marcado como
+     * procesado se ignora; si no, el cambio de horas y la marca se confirman en la misma transaccion.
+     */
+    @Override
+    public void updateWorkload(WorkloadUpdateRequest request, String messageId) {
+        runWithInsertRetry(request.trainerUsername(), () -> applyOnce(request, messageId));
     }
 
     /**
@@ -46,15 +61,23 @@ public class TrainerWorkloadServiceImpl implements TrainerWorkloadService {
      * a la vez y el segundo choca con la clave primaria. Por eso, ante ese choque se reintenta UNA vez
      * en una transaccion nueva: ahora la fila ya existe, se bloquea y se actualiza normalmente.
      */
-    @Override
-    public void updateWorkload(WorkloadUpdateRequest request) {
+    private void runWithInsertRetry(String trainerUsername, Runnable change) {
         try {
-            transaction.executeWithoutResult(status -> applyChange(request));
+            transaction.executeWithoutResult(status -> change.run());
         } catch (DataIntegrityViolationException firstInsertRace) {
-            log.debug("Aviso simultaneo de un trainer nuevo (trainer={}): se reintenta una vez",
-                    request.trainerUsername());
-            transaction.executeWithoutResult(status -> applyChange(request));
+            log.debug("Aviso simultaneo de un trainer nuevo (trainer={}): se reintenta una vez", trainerUsername);
+            transaction.executeWithoutResult(status -> change.run());
         }
+    }
+
+    private void applyOnce(WorkloadUpdateRequest request, String messageId) {
+        if (processedMessages.existsById(messageId)) {
+            log.info("Mensaje {} ya aplicado antes (entrega repetida del broker): se ignora", messageId);
+            return;
+        }
+        applyChange(request);
+        // Misma transaccion que el cambio de horas: la marca existe si y solo si el cambio se aplico.
+        processedMessages.saveAndFlush(new ProcessedMessage(messageId, Instant.now()));
     }
 
     private void applyChange(WorkloadUpdateRequest request) {

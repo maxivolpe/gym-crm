@@ -4,6 +4,7 @@ import com.gymcrm.workload.domain.ActionType;
 import com.gymcrm.workload.domain.TrainerWorkload;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
 import com.gymcrm.workload.exception.TrainerWorkloadNotFoundException;
+import com.gymcrm.workload.repository.ProcessedMessageRepository;
 import com.gymcrm.workload.repository.TrainerWorkloadRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,6 +42,9 @@ class TrainerWorkloadServiceImplTest {
     @Mock
     private TrainerWorkloadRepository repository;
 
+    @Mock
+    private ProcessedMessageRepository processedMessages;
+
     // Sin stubs: getTransaction() devuelve null y TransactionTemplate funciona igual. Alcanza para
     // ejecutar la logica del servicio sin una transaccion real.
     @Mock
@@ -50,7 +54,7 @@ class TrainerWorkloadServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new TrainerWorkloadServiceImpl(repository, transactionManager);
+        service = new TrainerWorkloadServiceImpl(repository, processedMessages, transactionManager);
     }
 
     @Test
@@ -62,7 +66,7 @@ class TrainerWorkloadServiceImplTest {
                 .thenThrow(new DataIntegrityViolationException("clave duplicada"))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        service.updateWorkload(request(ActionType.ADD, 60));
+        apply(request(ActionType.ADD, 60));
 
         verify(repository, times(2)).saveAndFlush(any(TrainerWorkload.class));
         assertThat(winner.minutesOf(OCTOBER)).isEqualTo(60);
@@ -75,7 +79,7 @@ class TrainerWorkloadServiceImplTest {
         when(repository.saveAndFlush(any(TrainerWorkload.class)))
                 .thenThrow(new DataIntegrityViolationException("clave duplicada"));
 
-        assertThatThrownBy(() -> service.updateWorkload(request(ActionType.ADD, 60)))
+        assertThatThrownBy(() -> apply(request(ActionType.ADD, 60)))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         verify(repository, times(2)).saveAndFlush(any(TrainerWorkload.class));
@@ -87,7 +91,7 @@ class TrainerWorkloadServiceImplTest {
         when(repository.findForUpdateByUsername("John.Doe"))
                 .thenThrow(new CannotAcquireLockException("timeout"));
 
-        assertThatThrownBy(() -> service.updateWorkload(request(ActionType.ADD, 60)))
+        assertThatThrownBy(() -> apply(request(ActionType.ADD, 60)))
                 .isInstanceOf(CannotAcquireLockException.class);
 
         verify(repository, times(1)).findForUpdateByUsername("John.Doe");
@@ -99,7 +103,7 @@ class TrainerWorkloadServiceImplTest {
     void updateWorkload_deleteDeTrainerDesconocido_noGuardaNada() {
         when(repository.findForUpdateByUsername("John.Doe")).thenReturn(Optional.empty());
 
-        service.updateWorkload(request(ActionType.DELETE, 60));
+        apply(request(ActionType.DELETE, 60));
 
         verify(repository, never()).saveAndFlush(any(TrainerWorkload.class));
     }
@@ -111,7 +115,7 @@ class TrainerWorkloadServiceImplTest {
         existing.addMinutes(OCTOBER, 30);
         when(repository.findForUpdateByUsername("John.Doe")).thenReturn(Optional.of(existing));
 
-        service.updateWorkload(request(ActionType.DELETE, 60));
+        apply(request(ActionType.DELETE, 60));
 
         assertThat(existing.minutesOf(OCTOBER)).isZero();
         verify(repository).saveAndFlush(existing);
@@ -123,8 +127,7 @@ class TrainerWorkloadServiceImplTest {
         TrainerWorkload existing = new TrainerWorkload("John.Doe", "John", "Doe", true);
         when(repository.findForUpdateByUsername("John.Doe")).thenReturn(Optional.of(existing));
 
-        service.updateWorkload(new WorkloadUpdateRequest("John.Doe", "Johnny", "Smith", false, DATE, 45,
-                ActionType.ADD));
+        apply(new WorkloadUpdateRequest("John.Doe", "Johnny", "Smith", false, DATE, 45, ActionType.ADD));
 
         assertThat(existing.getFirstName()).isEqualTo("Johnny");
         assertThat(existing.getLastName()).isEqualTo("Smith");
@@ -154,6 +157,54 @@ class TrainerWorkloadServiceImplTest {
         assertThat(service.getWorkload("John.Doe").years()).hasSize(1);
         assertThat(service.getMonthlyWorkload("John.Doe", 2026, 10).trainingSummaryDuration()).isEqualTo(90);
         assertThat(service.getMonthlyWorkload("John.Doe", 2026, 11).trainingSummaryDuration()).isZero();
+    }
+
+    // ---- idempotencia por mensaje (Task_Messaging) ----------------------------------------------------------
+
+    @Test
+    @DisplayName("un mensaje ya procesado se ignora: no se toca ningun trainer ni se vuelve a marcar")
+    void updateWorkloadConId_mensajeRepetido_seIgnora() {
+        when(processedMessages.existsById("ID:1")).thenReturn(true);
+
+        service.updateWorkload(request(ActionType.ADD, 60), "ID:1");
+
+        verify(repository, never()).findForUpdateByUsername(any());
+        verify(repository, never()).saveAndFlush(any(TrainerWorkload.class));
+        verify(processedMessages, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("un mensaje nuevo aplica el cambio y deja la marca con su id")
+    void updateWorkloadConId_mensajeNuevo_aplicaYMarca() {
+        TrainerWorkload existing = new TrainerWorkload("John.Doe", "John", "Doe", true);
+        when(processedMessages.existsById("ID:2")).thenReturn(false);
+        when(repository.findForUpdateByUsername("John.Doe")).thenReturn(Optional.of(existing));
+
+        service.updateWorkload(request(ActionType.ADD, 60), "ID:2");
+
+        assertThat(existing.minutesOf(OCTOBER)).isEqualTo(60);
+        org.mockito.ArgumentCaptor<com.gymcrm.workload.domain.ProcessedMessage> mark =
+                org.mockito.ArgumentCaptor.forClass(com.gymcrm.workload.domain.ProcessedMessage.class);
+        verify(processedMessages).saveAndFlush(mark.capture());
+        assertThat(mark.getValue().getId()).isEqualTo("ID:2");
+        assertThat(mark.getValue().getProcessedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("si aplicar el cambio falla, NO se deja la marca: el mensaje se podra reintentar")
+    void updateWorkloadConId_siFallaElCambio_noMarca() {
+        when(processedMessages.existsById("ID:3")).thenReturn(false);
+        when(repository.findForUpdateByUsername("John.Doe")).thenThrow(new IllegalStateException("base caida"));
+
+        assertThatThrownBy(() -> service.updateWorkload(request(ActionType.ADD, 60), "ID:3"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(processedMessages, never()).saveAndFlush(any());
+    }
+
+    /** Un aviso con el id de un mensaje cualquiera: estos tests no miran la idempotencia, sino el calculo y los choques. */
+    private void apply(WorkloadUpdateRequest request) {
+        service.updateWorkload(request, "ID:test");
     }
 
     private static WorkloadUpdateRequest request(ActionType action, int minutes) {

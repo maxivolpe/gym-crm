@@ -13,7 +13,8 @@ import java.util.List;
 /**
  * Corta el arranque con un mensaje claro si la configuracion usa variables de entorno que no estan
  * definidas: dev/stg/prod leen {@code DB_PASSWORD} y {@code JWT_SECRET}, y stg/prod tambien
- * {@code DB_HOST} y {@code DB_USERNAME}.
+ * {@code DB_HOST} y {@code DB_USERNAME}. Con la mensajeria habilitada, todos los perfiles exigen
+ * {@code BROKER_PASSWORD}, y stg/prod tambien {@code BROKER_URL}.
  *
  * <p>Sin esto la app tampoco arrancaria bien, pero por un camino confuso y peor: el Binder de Spring
  * Boot deja los placeholders sin resolver como texto literal, asi que intentaria conectarse al host
@@ -34,6 +35,14 @@ public class RequiredSettingsValidator implements BeanFactoryPostProcessor, Envi
             "spring.datasource.url", "spring.datasource.username", "spring.datasource.password",
             "gymcrm.security.jwt.secret");
 
+    /**
+     * Conexion con el broker de mensajeria ({@code BROKER_URL}, {@code BROKER_USERNAME}, {@code BROKER_PASSWORD}).
+     * Solo se exige con la integracion habilitada: con {@code gymcrm.integration.workload.enabled=false} gym-crm corre
+     * solo, sin broker, y no tiene por que pedir sus credenciales.
+     */
+    static final List<String> MESSAGING_PROPERTIES = List.of(
+            "spring.activemq.broker-url", "spring.activemq.user", "spring.activemq.password");
+
     private Environment environment;
 
     @Override
@@ -44,7 +53,11 @@ public class RequiredSettingsValidator implements BeanFactoryPostProcessor, Envi
     @Override
     public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
         List<String> problems = new ArrayList<>();
-        for (String property : REQUIRED_PROPERTIES) {
+        List<String> required = new ArrayList<>(REQUIRED_PROPERTIES);
+        if (environment.getProperty("gymcrm.integration.workload.enabled", Boolean.class, true)) {
+            required.addAll(MESSAGING_PROPERTIES);
+        }
+        for (String property : required) {
             try {
                 environment.getProperty(property);
             } catch (IllegalArgumentException unresolvedPlaceholder) {

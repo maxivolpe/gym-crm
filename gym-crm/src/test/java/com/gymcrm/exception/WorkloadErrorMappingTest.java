@@ -37,7 +37,7 @@ class WorkloadErrorMappingTest {
 
         @GetMapping("/rejected")
         void rejected() {
-            throw new WorkloadRejectedException(401, "token rechazado", null);
+            throw new WorkloadRejectedException("credenciales rechazadas", null);
         }
     }
 
@@ -55,6 +55,7 @@ class WorkloadErrorMappingTest {
         mockMvc.perform(get("/unavailable"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.detail").value(containsString("broker de mensajeria")))
                 .andExpect(jsonPath("$.detail").value(containsString("La operacion no se realizo")));
     }
 
@@ -64,15 +65,16 @@ class WorkloadErrorMappingTest {
         mockMvc.perform(get("/timeout"))
                 .andExpect(status().isGatewayTimeout())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
-                .andExpect(jsonPath("$.detail").value(containsString("no respondio a tiempo")))
+                .andExpect(jsonPath("$.detail").value(containsString("no confirmo a tiempo")))
                 .andExpect(jsonPath("$.detail").value(containsString("La operacion no se realizo")));
     }
 
     @Test
-    @DisplayName("rechazo del microservicio -> 502, con el codigo que devolvio")
+    @DisplayName("rechazo del broker -> 502, y avisa que la operacion no se realizo")
     void rejected_502() throws Exception {
         mockMvc.perform(get("/rejected"))
                 .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.detail").value(containsString("HTTP 401")));
+                .andExpect(jsonPath("$.detail").value(containsString("rechazo el aviso")))
+                .andExpect(jsonPath("$.detail").value(containsString("La operacion no se realizo")));
     }
 }

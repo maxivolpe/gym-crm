@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task_Microservices — Qué hice, paso a paso</title>
+<meta name="description" content="Explicación de lo que se construyó en la tarea de microservicios del Gym CRM: monorepo Maven, Eureka, trainer-workload-service, JWT entre servicios, circuit breaker, trazabilidad, errores sin 500 y cómo se verificó.">
+<style>
+/* ===== Tokens (claro por defecto; oscuro por preferencia del sistema o por el botón) ===== */
+:root {
+  --bg: #f6f7fb; --surface: #ffffff; --surface-2: #eef1f7; --text: #1c2433; --muted: #5b6577; --border: #dde2ec;
+  --accent: #0f766e; --accent-soft: #d9f2ee; --accent-ink: #0b4f4a; --link: #0b5fb0;
+  --code-bg: #111a2e; --code-text: #e6edf7;
+  --c-concept-bg: #e8f1fe; --c-concept-bd: #7aa7e8; --c-concept-ink: #1b4a8a;
+  --c-ok-bg: #e6f6ea; --c-ok-bd: #6fbf86; --c-ok-ink: #17623a;
+  --c-warn-bg: #fff3dc; --c-warn-bd: #e5a93d; --c-warn-ink: #7a4b00;
+  --c-bad-bg: #fde8e6; --c-bad-bd: #e08277; --c-bad-ink: #8a2a1f;
+  --shadow: 0 1px 2px rgba(20,30,50,.06), 0 6px 20px rgba(20,30,50,.05);
+  --radius: 12px; --sidebar-w: 280px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+    --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+    --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+    --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+    --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+    --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+  --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+  --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+  --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+  --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+  --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+}
+
+/* ===== Base ===== */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 17px; line-height: 1.65; }
+a { color: var(--link); }
+h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 .5em; letter-spacing: -.01em; }
+h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); margin-top: 0; }
+h2 { font-size: clamp(1.45rem, 3.6vw, 1.85rem); padding-top: .4em; }
+h3 { font-size: 1.2rem; }
+h4 { font-size: 1.02rem; color: var(--accent-ink); margin: 1.1em 0 .3em; text-transform: uppercase; letter-spacing: .04em; }
+p { margin: .7em 0; }
+ul, ol { padding-left: 1.3em; }
+li { margin: .3em 0; }
+code { font-family: var(--mono); font-size: .88em; background: var(--surface-2); border: 1px solid var(--border); padding: .08em .35em; border-radius: 6px; word-break: break-word; }
+.muted { color: var(--muted); }
+.small { font-size: .9rem; }
+section { margin-bottom: 3.2rem; }
+
+/* ===== Layout ===== */
+.progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--accent); z-index: 60; }
+.topbar { position: fixed; inset: 0 0 auto 0; height: 56px; display: none; align-items: center; gap: 12px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 40; }
+.topbar-title { font-weight: 650; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 10px; width: 40px; height: 40px; font-size: 1.1rem; cursor: pointer; line-height: 1; }
+.icon-btn:hover { background: var(--surface-2); }
+.toc { position: fixed; top: 0; left: 0; bottom: 0; width: var(--sidebar-w); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); padding: 22px 16px 28px; z-index: 50; }
+.brand { font-weight: 800; font-size: 1.1rem; display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.brand-badge { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 1rem; }
+.toc .sub { color: var(--muted); font-size: .85rem; margin: 0 0 14px; }
+.toc ol { list-style: none; padding: 0; margin: 0; }
+.toc li { margin: 2px 0; }
+.toc a { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 9px; color: var(--text); text-decoration: none; font-size: .94rem; line-height: 1.3; }
+.toc a:hover { background: var(--surface-2); }
+.toc a.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 650; }
+.toc .n { font-family: var(--mono); font-size: .78rem; color: var(--muted); min-width: 1.7em; }
+.toc a.active .n { color: var(--accent-ink); }
+.toc .tools { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 7px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+.scrim { display: none; position: fixed; inset: 0; background: rgba(8,12,24,.55); z-index: 45; }
+main { margin-left: var(--sidebar-w); padding: 40px 28px 90px; }
+.wrap { max-width: 880px; margin: 0 auto; }
+@media (max-width: 980px) {
+  .topbar { display: flex; }
+  .toc { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow); }
+  body.nav-open .toc { transform: none; }
+  body.nav-open .scrim { display: block; }
+  main { margin-left: 0; padding: 76px 16px 70px; }
+  body { font-size: 16.5px; }
+}
+
+/* ===== Componentes ===== */
+.hero { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 28px 26px; box-shadow: var(--shadow); }
+.kicker { color: var(--accent-ink); background: var(--accent-soft); display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 650; letter-spacing: .03em; margin-bottom: 12px; }
+.lead { font-size: 1.1rem; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 20px; }
+.stat { background: var(--surface-2); border-radius: 12px; padding: 14px 14px 12px; }
+.stat b { display: block; font-size: 1.7rem; line-height: 1.1; color: var(--accent-ink); }
+.stat span { font-size: .85rem; color: var(--muted); }
+.callout { border: 1px solid; border-left-width: 5px; border-radius: 10px; padding: 12px 16px; margin: 1.1em 0; }
+.callout > :first-child { margin-top: 0; } .callout > :last-child { margin-bottom: 0; }
+.callout .ttl { font-weight: 700; display: block; margin-bottom: 2px; }
+.callout.concept { background: var(--c-concept-bg); border-color: var(--c-concept-bd); color: var(--c-concept-ink); }
+.callout.ok { background: var(--c-ok-bg); border-color: var(--c-ok-bd); color: var(--c-ok-ink); }
+.callout.warn { background: var(--c-warn-bg); border-color: var(--c-warn-bd); color: var(--c-warn-ink); }
+.callout.bad { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+.callout code { color: inherit; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); margin: 1em 0; }
+.card h3, .card h4 { margin-top: 0; }
+.tablewrap { overflow-x: auto; margin: 1em 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: .94rem; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 650; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td code { white-space: nowrap; }
+.pill { display: inline-block; font-family: var(--mono); font-size: .8rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid; }
+.pill.g { color: var(--c-ok-ink); background: var(--c-ok-bg); border-color: var(--c-ok-bd); }
+.pill.y { color: var(--c-warn-ink); background: var(--c-warn-bg); border-color: var(--c-warn-bd); }
+.pill.r { color: var(--c-bad-ink); background: var(--c-bad-bg); border-color: var(--c-bad-bd); }
+.pill.b { color: var(--c-concept-ink); background: var(--c-concept-bg); border-color: var(--c-concept-bd); }
+.code { position: relative; margin: 1em 0; }
+.code pre { margin: 0; background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: .85rem; line-height: 1.55; }
+.code .copy { position: absolute; top: 8px; right: 8px; background: rgba(255,255,255,.1); color: #cfd8e8; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; font-size: .75rem; padding: 3px 9px; cursor: pointer; }
+.code .copy:hover { background: rgba(255,255,255,.2); }
+.c { color: #7d8aa3; }
+
+/* Etapas */
+.stage { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px 14px; margin: 18px 0; box-shadow: var(--shadow); }
+.stage-head { display: flex; align-items: center; gap: 14px; }
+.stage-head h3 { margin: 0; }
+.num { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; }
+.result { margin: 12px 0 4px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-ink); border-radius: 8px; font-size: .92rem; }
+
+/* Barras */
+.bar { display: flex; height: 38px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); margin: 1em 0 .4em; font-size: .8rem; font-weight: 650; color: #fff; }
+.bar div { display: grid; place-items: center; padding: 0 4px; text-align: center; line-height: 1.1; }
+.cov { display: grid; grid-template-columns: 190px 1fr 70px; gap: 10px; align-items: center; margin: 8px 0; font-size: .92rem; }
+.cov .track { height: 14px; background: var(--surface-2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+.cov .fill { height: 100%; background: var(--accent); }
+@media (max-width: 560px) { .cov { grid-template-columns: 1fr 70px; } .cov .track { grid-column: 1 / -1; order: 3; } }
+
+/* Pasos de flujo */
+.flow { list-style: none; counter-reset: s; padding: 0; margin: .8em 0; }
+.flow li { counter-increment: s; position: relative; padding: 8px 12px 8px 46px; margin: 6px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.flow li::before { content: counter(s); position: absolute; left: 10px; top: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: .85rem; display: grid; place-items: center; }
+.flow.fail li::before { background: #c0392b; }
+.flow li.sub { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+
+/* SVG */
+svg { max-width: 100%; height: auto; display: block; }
+svg text { font-family: var(--font); }
+.fig { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 1em 0; }
+.fig figcaption { color: var(--muted); font-size: .88rem; margin-top: 8px; }
+.fig { overflow-x: auto; }
+@media (max-width: 700px) { .fig svg { max-width: none; min-width: 640px; } }
+.box { fill: var(--surface-2); stroke: var(--border); stroke-width: 1.5; }
+.box.hl { stroke: var(--accent); stroke-width: 2.5; fill: var(--accent-soft); }
+.box.db { fill: var(--surface); stroke-dasharray: 5 4; }
+.t { fill: var(--text); font-size: 15px; font-weight: 700; }
+.t2 { fill: var(--muted); font-size: 12.5px; }
+.t3 { fill: var(--text); font-size: 12px; }
+.ln { stroke: var(--muted); stroke-width: 2; fill: none; }
+.ln.dash { stroke-dasharray: 6 5; }
+.ln.main { stroke: var(--accent); stroke-width: 3.5; }
+.ah { fill: var(--muted); } .ahm { fill: var(--accent); }
+.st-ok { fill: var(--c-ok-bg); stroke: var(--c-ok-bd); stroke-width: 2; }
+.st-bad { fill: var(--c-bad-bg); stroke: var(--c-bad-bd); stroke-width: 2; }
+.st-mid { fill: var(--c-warn-bg); stroke: var(--c-warn-bd); stroke-width: 2; }
+
+details { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; margin: 10px 0; }
+details summary { cursor: pointer; font-weight: 650; }
+details[open] summary { margin-bottom: 6px; }
+.q { color: var(--accent-ink); font-weight: 800; margin-right: 6px; }
+footer { color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="topbar">
+  <button class="icon-btn" id="menuBtn" aria-label="Abrir el índice">☰</button>
+  <div class="topbar-title">Task_Microservices — qué hice</div>
+  <button class="icon-btn" id="themeBtnTop" aria-label="Cambiar entre tema claro y oscuro">◐</button>
+</header>
+<div class="scrim" id="scrim"></div>
+
+<nav class="toc" id="toc" aria-label="Índice">
+  <div class="brand"><span class="brand-badge">⚙</span> Microservicios</div>
+  <p class="sub">Gym CRM → plataforma de 3 servicios</p>
+  <ol>
+    <li><a href="#resumen"><span class="n">01</span>Resumen</a></li>
+    <li><a href="#consigna"><span class="n">02</span>Qué pedía la tarea</a></li>
+    <li><a href="#arquitectura"><span class="n">03</span>La arquitectura</a></li>
+    <li><a href="#etapas"><span class="n">04</span>Las 7 etapas</a></li>
+    <li><a href="#operaciones"><span class="n">05</span>Qué pasa en una operación</a></li>
+    <li><a href="#seguridad"><span class="n">06</span>Seguridad entre servicios</a></li>
+    <li><a href="#logs"><span class="n">07</span>Logs y trazabilidad</a></li>
+    <li><a href="#errores"><span class="n">08</span>Errores: nunca un 500</a></li>
+    <li><a href="#pruebas"><span class="n">09</span>Cómo lo probé</a></li>
+    <li><a href="#rubrica"><span class="n">10</span>Rúbrica y evidencia</a></li>
+    <li><a href="#ejecutar"><span class="n">11</span>Cómo ejecutarlo</a></li>
+    <li><a href="#decisiones"><span class="n">12</span>Decisiones y límites</a></li>
+    <li><a href="#repaso"><span class="n">13</span>Preguntas de repaso</a></li>
+  </ol>
+  <div class="tools"><button class="btn" id="themeBtn">Cambiar tema</button></div>
+</nav>
+
+<main><div class="wrap">
+<div class="callout warn">
+  <span class="ttl">Esta explicación es de Task_Microservices y quedó desactualizada en un punto</span>
+  <p>Desde <strong>Task_Messaging</strong>, <code>gym-crm</code> ya no llama a <code>trainer-workload-service</code> por HTTP: publica cada aviso en una cola de <strong>ActiveMQ</strong> (módulo <code>message-broker</code>) y el microservicio lo consume cuando puede. Por eso las partes sobre el <code>POST /api/trainer-workloads</code>, el <em>circuit breaker</em>, el balanceador de carga y el token de servicio de escritura describen la versión anterior. Lo que sigue vigente: el monorepo, Eureka (ahora informativo), la API de consulta con su JWT de lectura, los logs con <code>transactionId</code> y la base en memoria. El diseño actual está en el <a href="../README.md">README de la raíz</a>.</p>
+</div>
+
+<!-- ========================= 01 RESUMEN ========================= -->
+<section id="resumen">
+  <div class="hero">
+    <span class="kicker">TASK_MICROSERVICES · GYM CRM</span>
+    <h1>Qué hice en esta tarea, paso a paso</h1>
+    <p class="lead">Tu Gym CRM era una sola aplicación. Ahora es una <strong>plataforma de tres servicios</strong> que se encuentran
+    por nombre y se hablan por HTTP: el CRM de siempre, un microservicio nuevo que calcula las horas mensuales de cada
+    trainer, y un servidor Eureka que hace de agenda de direcciones.</p>
+    <div class="stats">
+      <div class="stat"><b>3</b><span>servicios en un monorepo Maven</span></div>
+      <div class="stat"><b>749</b><span>tests (6 + 153 + 590), todos en verde</span></div>
+      <div class="stat"><b>98,6–100 %</b><span>cobertura de líneas por módulo (mínimo exigido: 80 %)</span></div>
+      <div class="stat"><b>47 / 47</b><span>chequeos con los tres servicios corriendo de verdad</span></div>
+      <div class="stat"><b>6</b><span>hallazgos reales que encontré probando y corregí</span></div>
+    </div>
+  </div>
+  <div class="callout concept">
+    <span class="ttl">La idea en una frase</span>
+    Cada vez que se <strong>agrega un training</strong>, o se <strong>borra un trainee</strong> (que arrastra todos sus trainings),
+    <code>gym-crm</code> le avisa al microservicio para que sume o reste esas horas al trainer. Si el aviso no se confirma,
+    <strong>la operación entera se revierte</strong>: el CRM y el microservicio nunca quedan en desacuerdo.
+  </div>
+</section>
+
+<!-- ========================= 02 CONSIGNA ========================= -->
+<section id="consigna">
+  <h2>Qué pedía la tarea</h2>
+  <p>El enunciado (<code>Task_Microservices.pdf</code>) pedía ocho cosas, y la rúbrica reparte 100 puntos así:</p>
+  <div class="bar" role="img" aria-label="Reparto de puntos de la rúbrica: 60 funcional, 10 código limpio, 10 logging, 10 tests, 10 específicos">
+    <div style="flex:60;background:#0f766e">Funcional y build · 60</div>
+    <div style="flex:10;background:#1f5fbf">Código limpio · 10</div>
+    <div style="flex:10;background:#7a43b8">Logging · 10</div>
+    <div style="flex:10;background:#b86a00">Tests · 10</div>
+    <div style="flex:10;background:#c0392b">Específicos · 10</div>
+  </div>
+  <p class="small muted">«Específicos» = endpoints bien nombrados, el borrado de un trainee invoca al microservicio, timeouts manejados, contrato Swagger y <em>nunca</em> un 500 (por ejemplo por un NullPointerException).</p>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Lo que pedía</th><th>Lo que hice</th></tr>
+    <tr><td>1</td><td>Una aplicación Spring Boot separada</td><td>Módulo <code>trainer-workload-service</code>, con su propio jar y puerto 8081</td></tr>
+    <tr><td>2</td><td>Endpoint que recibe usuario, nombre, apellido, isActive, fecha, duración y acción ADD/DELETE</td><td><code>POST /api/trainer-workloads</code>, responde 200</td></tr>
+    <tr><td>3</td><td>Resumen mensual en una base <strong>en memoria</strong>, y consulta de las horas de un mes</td><td>H2 + JPA; dos <code>GET</code> (resumen completo y un mes puntual)</td></tr>
+    <tr><td>4</td><td>El CRM llama al microservicio al agregar o borrar un training</td><td><code>TrainerWorkloadNotifier</code>, enganchado en <code>createTraining</code> y en <code>deleteTraineeProfile</code></td></tr>
+    <tr><td>5</td><td>Discovery con Eureka</td><td>Módulo <code>discovery-server</code>; el CRM encuentra al microservicio por nombre</td></tr>
+    <tr><td>6</td><td>Circuit breaker</td><td>Resilience4j alrededor de cada llamada</td></tr>
+    <tr><td>7</td><td>Autorización con token Bearer JWT entre servicios</td><td>El CRM firma un token de servicio; el microservicio lo valida con scopes</td></tr>
+    <tr><td>8</td><td>Dos niveles de log y un <code>transactionId</code> que viaja al otro servicio</td><td>Filtro por request + logs de operación; cabecera <code>X-Transaction-Id</code></td></tr>
+  </table></div>
+  <div class="callout warn">
+    <span class="ttl">Una pregunta que había que contestar: ¿cuándo se borra un training?</span>
+    Mirando el código, <strong>solo al borrar a su trainee</strong> (cascada). No existe un endpoint para borrar un training suelto ni
+    para borrar un trainer. Por eso borrar un trainee con N trainings manda <strong>N avisos</strong> <code>DELETE</code>, uno por training.
+  </div>
+</section>
+
+<!-- ========================= 03 ARQUITECTURA ========================= -->
+<section id="arquitectura">
+  <h2>La arquitectura</h2>
+  <figure class="fig">
+    <svg viewBox="0 0 900 450" role="img" aria-labelledby="a-t a-d">
+      <title id="a-t">Arquitectura de la plataforma</title>
+      <desc id="a-d">El cliente llama a gym-crm con un JWT de usuario. gym-crm llama a trainer-workload-service con un JWT de servicio. Ambos se registran en el servidor Eureka. Cada servicio tiene su base de datos.</desc>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ahm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ahm"/></marker>
+      </defs>
+      <rect class="box" x="330" y="14" width="240" height="72" rx="12"/>
+      <text class="t" x="450" y="46" text-anchor="middle">discovery-server (Eureka)</text>
+      <text class="t2" x="450" y="68" text-anchor="middle">:8761 · la agenda de servicios</text>
+
+      <rect class="box" x="14" y="250" width="132" height="76" rx="12"/>
+      <text class="t" x="80" y="283" text-anchor="middle">Cliente</text>
+      <text class="t2" x="80" y="304" text-anchor="middle">Swagger / curl</text>
+
+      <rect class="box hl" x="250" y="222" width="230" height="132" rx="12"/>
+      <text class="t" x="365" y="258" text-anchor="middle">gym-crm</text>
+      <text class="t2" x="365" y="279" text-anchor="middle">:8080 · el CRM de siempre</text>
+      <text class="t3" x="365" y="308" text-anchor="middle">+ cliente del microservicio</text>
+      <text class="t3" x="365" y="326" text-anchor="middle">(notificador + circuit breaker)</text>
+
+      <rect class="box hl" x="660" y="222" width="226" height="132" rx="12"/>
+      <text class="t" x="773" y="258" text-anchor="middle">trainer-workload-service</text>
+      <text class="t2" x="773" y="279" text-anchor="middle">:8081 · microservicio nuevo</text>
+      <text class="t3" x="773" y="308" text-anchor="middle">horas por trainer,</text>
+      <text class="t3" x="773" y="326" text-anchor="middle">año y mes</text>
+
+      <rect class="box db" x="250" y="396" width="230" height="40" rx="10"/>
+      <text class="t3" x="365" y="421" text-anchor="middle">H2 local / PostgreSQL</text>
+      <rect class="box db" x="660" y="396" width="226" height="40" rx="10"/>
+      <text class="t3" x="773" y="421" text-anchor="middle">H2 en memoria</text>
+      <line class="ln" x1="365" y1="354" x2="365" y2="394" marker-end="url(#ah)"/>
+      <line class="ln" x1="773" y1="354" x2="773" y2="394" marker-end="url(#ah)"/>
+
+      <line class="ln" x1="146" y1="288" x2="248" y2="288" marker-end="url(#ah)"/>
+      <text class="t2" x="197" y="277" text-anchor="middle">JWT de usuario</text>
+
+      <line class="ln main" x1="480" y1="288" x2="658" y2="288" marker-end="url(#ahm)"/>
+      <text class="t3" x="569" y="250" text-anchor="middle" style="font-weight:700">POST /api/trainer-workloads</text>
+      <text class="t2" x="569" y="271" text-anchor="middle">ADD / DELETE</text>
+      <text class="t2" x="569" y="312" text-anchor="middle">JWT de servicio</text>
+      <text class="t2" x="569" y="334" text-anchor="middle">X-Transaction-Id</text>
+      <text class="t2" x="569" y="356" text-anchor="middle">circuit breaker</text>
+
+      <path class="ln dash" d="M330 222 C 340 150, 380 120, 400 88" marker-end="url(#ah)"/>
+      <text class="t2" x="318" y="138" text-anchor="end">se registra y pregunta</text>
+      <text class="t2" x="318" y="160" text-anchor="end">«¿dónde está el microservicio?»</text>
+      <path class="ln dash" d="M790 222 C 770 150, 600 110, 540 88" marker-end="url(#ah)"/>
+      <text class="t2" x="740" y="150" text-anchor="start">se registra</text>
+    </svg>
+    <figcaption>Líneas punteadas: Eureka (registro y consulta). Línea verde: el aviso que dispara el CRM.</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <tr><th>Módulo</th><th>Qué es</th><th>Puerto</th></tr>
+    <tr><td><code>gym-crm/</code></td><td>La API original (trainees, trainers, trainings). Todo tu código está acá; le sumé el cliente del microservicio.</td><td>8080</td></tr>
+    <tr><td><code>trainer-workload-service/</code></td><td>Microservicio nuevo: recibe los avisos y calcula las horas de cada trainer por año y mes.</td><td>8081</td></tr>
+    <tr><td><code>discovery-server/</code></td><td>Servidor Eureka: quién está vivo y dónde.</td><td>8761</td></tr>
+  </table></div>
+  <div class="callout concept">
+    <span class="ttl">¿Qué hace Eureka, exactamente?</span>
+    Es una <strong>agenda de teléfonos</strong>. Cada servicio, al arrancar, se anota con su nombre. Cuando <code>gym-crm</code> necesita al
+    microservicio no conoce su IP ni su puerto: pregunta por el nombre <code>trainer-workload-service</code> y recibe las direcciones. Después
+    <em>el propio gym-crm</em> elige una (balanceo del lado del cliente). Eureka <strong>no enruta tráfico</strong>: solo dice dónde están.
+  </div>
+  <div class="callout concept">
+    <span class="ttl">¿Por qué un monorepo y sin código compartido?</span>
+    Un solo repo con un POM padre es lo más simple cuando los servicios se versionan y se entregan juntos. Y como los servicios se hablan <em>solo por HTTP</em>
+    y no comparten clases, cualquiera podría separarse en su propio repo mañana. El precio: un poco de duplicación deliberada de cosas transversales
+    (por ejemplo el filtro del <code>transactionId</code>).
+  </div>
+</section>
+
+<!-- ========================= 04 ETAPAS ========================= -->
+<section id="etapas">
+  <h2>Las 7 etapas</h2>
+  <p>Trabajamos por etapas: yo escribía y verificaba, y te dejaba preguntas para chequear que entendías. Esto es lo que hizo cada una.</p>
+
+  <article class="stage" id="etapa-1">
+    <div class="stage-head"><span class="num">1</span><h3>Monorepo Maven multi-módulo</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Creé el <code>pom.xml</code> padre <code>gym-platform</code> con las versiones de todo en un solo lugar: Java 21, Spring Cloud 2024.0.3, Resilience4j 2.3.0, jjwt 0.13.0, springdoc 2.7.0, y la regla de cobertura de JaCoCo (mínimo 80 %).</li>
+      <li>Moví todo tu código a <code>gym-crm/</code> con <code>git mv</code>, para que Git conserve el historial de cada archivo.</li>
+      <li>Declaré los tres módulos: <code>discovery-server</code>, <code>trainer-workload-service</code> y <code>gym-crm</code>.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Un solo <code>mvn clean verify</code> construye y prueba los tres. Tu pregunta fue qué se hace en la práctica profesional: cuando varios servicios se versionan y despliegan juntos, un monorepo con POM padre es lo habitual y lo más simple de mantener.</p>
+  </article>
+
+  <article class="stage" id="etapa-2">
+    <div class="stage-head"><span class="num">2</span><h3>Eureka: el discovery server</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Un módulo mínimo: una clase con <code>@EnableEurekaServer</code>, puerto 8761, que no se registra a sí mismo.</li>
+      <li>Hice que <code>gym-crm</code> se registre como cliente de Eureka con su nombre.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Es lo que permite que los servicios se encuentren por nombre en vez de por dirección fija. Podés ver quién está registrado en <code>http://localhost:8761</code>.</p>
+    <div class="result">Resultado: 6 tests, 100 % de cobertura.</div>
+  </article>
+
+  <article class="stage" id="etapa-3">
+    <div class="stage-head"><span class="num">3</span><h3>trainer-workload-service</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Una aplicación Spring Boot nueva, en capas: controller → service → repository → domain, con DTOs y mapper.</li>
+      <li>Tres endpoints: <code>POST /api/trainer-workloads</code> (el aviso), <code>GET /api/trainer-workloads/{username}</code> (resumen completo por año y mes) y <code>GET …/{username}/years/{year}/months/{month}</code> (un mes).</li>
+      <li>Guarda en <strong>H2 en memoria con JPA</strong>: por trainer, sus años, sus meses y los minutos de cada mes.</li>
+      <li>Reglas: <code>ADD</code> suma minutos; <code>DELETE</code> resta sin bajar de cero (un mes que queda en cero desaparece); un <code>DELETE</code> de un trainer desconocido se ignora con un <code>WARN</code>; la duración va de 1 a 1440 minutos.</li>
+      <li><strong>Concurrencia.</strong> Dos avisos simultáneos del mismo trainer no pueden pisarse. Un test de estrés (24 hilos × 60 rondas) mostró que a veces se perdían minutos; lo corregí con bloqueo de fila y alta de trainer nuevo con <code>persist</code> más un reintento.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Es el «contador de horas»: sabe cuántos minutos entrenó cada trainer en cada mes, sin tocar la base del CRM.</p>
+  </article>
+
+  <article class="stage" id="etapa-4">
+    <div class="stage-head"><span class="num">4</span><h3>JWT entre servicios</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li><code>gym-crm</code> fabrica un token JWT <em>de servicio</em> (<code>ServiceTokenIssuer</code>) en cada llamada; el microservicio lo valida con Spring Security como <em>resource server</em>.</li>
+      <li>El token lleva emisor, destinatario, permiso (<em>scope</em>) y vence a los 2 minutos. Escribir pide <code>workload:write</code>; consultar pide <code>workload:read</code>.</li>
+      <li>El secreto de firma vive en la variable de entorno <code>SERVICE_JWT_SECRET</code>: nunca en el repo.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Que el microservicio solo acepte pedidos de <code>gym-crm</code>. Detalle en la sección <a href="#seguridad">Seguridad entre servicios</a>.</p>
+    <div class="result">Resultado: 22 casos de seguridad probados (tokens vencidos, de otro emisor, sin scope, con <code>alg=none</code>…).</div>
+  </article>
+
+  <article class="stage" id="etapa-5">
+    <div class="stage-head"><span class="num">5</span><h3>El cliente en gym-crm + circuit breaker</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Un paquete <code>integration/workload</code> en gym-crm: una interfaz <code>TrainerWorkloadClient</code> con dos implementaciones (la HTTP real y una «desactivada» para correr el CRM solo), el notificador y los avisos.</li>
+      <li>Enganché el notificador en <code>createTraining</code> y en <code>deleteTraineeProfile</code>, <em>dentro</em> de la transacción.</li>
+      <li>Resilience4j: circuit breaker, timeouts (1 s para conectar, 3 s para leer), y <strong>compensación</strong> si hay que deshacer avisos ya entregados.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Es el corazón de la tarea. Cómo se comporta en cada caso está en <a href="#operaciones">Qué pasa en una operación</a>.</p>
+    <div class="result">Resultado: probado con un servidor HTTP falso real (<code>FakeWorkloadServer</code>) que produce timeouts, conexiones cortadas y errores 5xx de verdad.</div>
+  </article>
+
+  <article class="stage" id="etapa-6">
+    <div class="stage-head"><span class="num">6</span><h3>Logging con transactionId, errores y Swagger</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Logs de dos niveles en ambos servicios, y un <code>transactionId</code> que nace en el CRM y viaja al microservicio. Ver <a href="#logs">Logs y trazabilidad</a>.</li>
+      <li>Todos los errores salen como <code>ProblemDetail</code> (RFC 9457) con su <code>transactionId</code>; cada error previsible tiene su código HTTP.</li>
+      <li>Swagger/OpenAPI en los dos servicios, con los códigos de respuesta reales, el esquema Bearer y la cabecera <code>X-Transaction-Id</code>.</li>
+    </ul>
+    <div class="result">Resultado: un solo <code>grep</code> del id muestra la misma operación en los logs de los dos servicios.</div>
+  </article>
+
+  <article class="stage" id="etapa-7">
+    <div class="stage-head"><span class="num">7</span><h3>Tests y auditoría contra la rúbrica</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Tests unitarios, de slice y de integración en los tres módulos, con cobertura sobre el mínimo exigido.</li>
+      <li>Un script que levanta los tres servicios como procesos reales y verifica 47 puntos de punta a punta.</li>
+      <li>El README del repo con la arquitectura, el contrato, la matriz «requisito → implementación → test» y la tabla «criterio → evidencia».</li>
+    </ul>
+  </article>
+
+  <article class="stage" id="etapa-final">
+    <div class="stage-head"><span class="num">★</span><h3>Auditoría final («al pie de la letra»)</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Volví a leer el PDF y repetí la prueba de entradas hostiles (<em>fuzz</em>) con más casos: elementos nulos en listas, cabeceras raras, URLs deformes y operaciones simultáneas.</li>
+      <li>Encontré y corregí dos 500 más y un hueco de mapeo (ver <a href="#errores">Errores</a>). Una de mis afirmaciones anteriores resultó falsa y la corregí.</li>
+      <li>Reconstruí todo desde una copia limpia del repo, con tests en <strong>orden aleatorio</strong>, y volví a correr los 47 chequeos con los jars reales: todo en verde.</li>
+      <li>Commit en <code>main</code> (<code>b5993e6</code>) y un zip del proyecto. No hice <code>push</code>.</li>
+    </ul>
+  </article>
+</section>
+
+<!-- ========================= 05 OPERACIONES ========================= -->
+<section id="operaciones">
+  <h2>Qué pasa en una operación</h2>
+
+  <h3>Agregar un training (camino feliz)</h3>
+  <ol class="flow">
+    <li><code>POST /api/trainings</code> llega a <code>gym-crm</code> con el JWT del usuario. Un filtro le asigna un <code>transactionId</code>.</li>
+    <li>El servicio guarda el training en la base, <strong>dentro de una transacción que todavía no se confirmó</strong>.</li>
+    <li>El notificador arma el aviso <code>ADD</code> y el cliente le pregunta a Eureka dónde está <code>trainer-workload-service</code>.</li>
+    <li>Firma un JWT de servicio (2 min, <code>workload:write</code>) y hace el <code>POST</code> con <code>X-Transaction-Id</code>, pasando por el circuit breaker.</li>
+    <li>El microservicio valida el token, bloquea la fila del trainer, suma los minutos al mes y responde <code>200</code>.</li>
+    <li>Recién entonces <code>gym-crm</code> confirma la transacción y responde <code>200</code> al cliente.</li>
+  </ol>
+
+  <h3>Borrar un trainee con 3 trainings, cuando falla el tercer aviso</h3>
+  <ol class="flow fail">
+    <li>Antes de borrar, se arman <strong>3 avisos</strong> <code>DELETE</code> a partir de los trainings del trainee. Después se borra el trainee (la cascada borra sus trainings).</li>
+    <li>Se entregan los avisos 1 y 2: el microservicio ya restó esas horas.</li>
+    <li>El aviso 3 falla (el microservicio cayó, o se agotó el tiempo).</li>
+    <li>La transacción del CRM se revierte: <strong>el trainee sigue existiendo</strong>.</li>
+    <li class="sub"><strong>Compensación:</strong> a los avisos 1 y 2, que ya se aplicaron, se les manda el aviso <em>inverso</em> (un <code>DELETE</code> entregado se deshace con un <code>ADD</code>). Así el microservicio vuelve a lo que era.</li>
+    <li>El cliente recibe 503, 504 o 502 con un mensaje que dice que <strong>la operación no se realizó</strong>.</li>
+  </ol>
+
+  <div class="callout concept">
+    <span class="ttl">Modo estricto («fail-closed»)</span>
+    «Estricto» significa que ante la duda <strong>se niega la operación</strong>. La alternativa, avisar «cuando se pueda» y dejar el CRM avanzar, es más disponible pero deja las horas desfasadas sin que nadie lo note. El costo de ser estricto: sin el microservicio no se pueden agregar trainings ni borrar trainees que tengan trainings.
+  </div>
+
+  <h3>Qué recibe el cliente si el aviso falla</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Situación</th><th>Respuesta</th><th>¿Se aplicó el aviso?</th></tr>
+    <tr><td>Servicio caído, sin instancias en Eureka, circuito abierto, o contesta 503</td><td><span class="pill y">503</span></td><td>No llegó: no hay nada que deshacer</td></tr>
+    <tr><td>Se envió pero no respondió a tiempo, o se cortó la conexión</td><td><span class="pill y">504</span></td><td><strong>Se desconoce</strong>: puede haberse aplicado</td></tr>
+    <tr><td>Respondió con otro error (token rechazado, 5xx)</td><td><span class="pill r">502</span></td><td>Respondió con error</td></tr>
+  </table></div>
+
+  <div class="callout warn">
+    <span class="ttl">Por qué no hay reintentos automáticos</span>
+    El <code>POST</code> no es <em>idempotente</em>: repetirlo suma otra vez. Si un timeout se reintentara y el primer intento sí se había aplicado, las horas se contarían <strong>dos veces</strong>. Por la misma razón, un aviso que dio timeout <strong>no se compensa a ciegas</strong> (podría restar horas que nunca se sumaron): queda como <code>ERROR … RESULTADO DESCONOCIDO</code> en el log, para revisarlo a mano.
+  </div>
+
+  <h3>El circuit breaker</h3>
+  <figure class="fig">
+    <svg viewBox="0 0 780 250" role="img" aria-labelledby="cb-t cb-d">
+      <title id="cb-t">Estados del circuit breaker</title>
+      <desc id="cb-d">Cerrado pasa a Abierto cuando fallan más de la mitad de las últimas 10 llamadas. Abierto pasa a Semiabierto después de 10 segundos. Semiabierto vuelve a Cerrado si las 3 llamadas de prueba salen bien.</desc>
+      <defs>
+        <marker id="cb-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <rect class="st-ok" x="20" y="40" width="190" height="84" rx="14"/>
+      <text class="t" x="115" y="76" text-anchor="middle">CERRADO</text>
+      <text class="t2" x="115" y="98" text-anchor="middle">las llamadas pasan</text>
+
+      <rect class="st-bad" x="570" y="40" width="190" height="84" rx="14"/>
+      <text class="t" x="665" y="76" text-anchor="middle">ABIERTO</text>
+      <text class="t2" x="665" y="98" text-anchor="middle">falla al instante</text>
+
+      <rect class="st-mid" x="295" y="156" width="190" height="84" rx="14"/>
+      <text class="t" x="390" y="192" text-anchor="middle">SEMIABIERTO</text>
+      <text class="t2" x="390" y="214" text-anchor="middle">deja pasar 3 de prueba</text>
+
+      <line class="ln" x1="210" y1="72" x2="568" y2="72" marker-end="url(#cb-ah)"/>
+      <text class="t3" x="390" y="60" text-anchor="middle">≥ 5 llamadas y más de 50 % fallan (de las últimas 10)</text>
+
+      <path class="ln" d="M665 124 C 665 160, 600 190, 487 196" marker-end="url(#cb-ah)"/>
+      <text class="t3" x="652" y="176" text-anchor="start">pasan 10 s</text>
+
+      <path class="ln" d="M293 196 C 190 190, 115 165, 115 126" marker-end="url(#cb-ah)"/>
+      <text class="t3" x="24" y="222" text-anchor="start">las 3 de prueba</text>
+      <text class="t3" x="24" y="238" text-anchor="start">salen bien</text>
+    </svg>
+    <figcaption>Si las llamadas de prueba fallan, el circuito vuelve a ABIERTO. Mientras está abierto no se espera ningún timeout: se falla al instante.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>Cuentan como falla:</strong> servicio no disponible, timeout y respuestas 5xx.</li>
+    <li><strong>No cuenta:</strong> un 4xx. El servicio está vivo; el problema es del aviso o del token.</li>
+    <li>El estado y las llamadas se publican en <code>/actuator/prometheus</code> (<code>resilience4j_circuitbreaker_*</code>).</li>
+  </ul>
+</section>
+
+<!-- ========================= 06 SEGURIDAD ========================= -->
+<section id="seguridad">
+  <h2>Seguridad entre servicios</h2>
+  <p><code>gym-crm</code> se presenta ante el microservicio con un <strong>token propio</strong>, no con el del usuario. Un JWT es un papel firmado: el microservicio comprueba la firma y lee lo que dice.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Claim</th><th>Valor</th><th>Para qué</th></tr>
+    <tr><td><code>iss</code></td><td><code>gym-crm</code></td><td>Quién lo emitió; el microservicio exige este valor</td></tr>
+    <tr><td><code>aud</code></td><td><code>trainer-workload-service</code></td><td>A quién va dirigido; un token válido pero para otro destinatario se rechaza</td></tr>
+    <tr><td><code>scope</code></td><td><code>workload:write</code> (el <code>GET</code> pide <code>workload:read</code>)</td><td>El permiso concreto</td></tr>
+    <tr><td><code>exp</code></td><td>emisión + 2 minutos</td><td>Vigencia corta; se emite uno nuevo por llamada</td></tr>
+    <tr><td><code>jti</code></td><td>UUID</td><td>Identifica cada token</td></tr>
+  </table></div>
+  <div class="grid">
+    <div class="card"><h4>401 vs 403</h4>
+      <p><span class="pill r">401</span> el token no vale: firma mala, vencido, otro emisor, otro destinatario, <code>alg=none</code>…</p>
+      <p><span class="pill y">403</span> el token vale, pero le falta el permiso (por ejemplo, intenta escribir con <code>workload:read</code>).</p></div>
+    <div class="card"><h4>¿Por qué un token propio?</h4>
+      <p>El token de un trainee no tiene permisos sobre el microservicio. Y en el borrado en cascada de un trainee ni siquiera hay un usuario cuyo token reutilizar.</p></div>
+    <div class="card"><h4>El secreto</h4>
+      <p>Variable <code>SERVICE_JWT_SECRET</code> (mínimo 32 caracteres, igual en los dos servicios), distinta de <code>JWT_SECRET</code>, la de los usuarios. Si falta, el servicio no arranca. Nunca está en el repo.</p></div>
+  </div>
+</section>
+
+<!-- ========================= 07 LOGS ========================= -->
+<section id="logs">
+  <h2>Logs y trazabilidad</h2>
+  <div class="grid">
+    <div class="card"><h3>Nivel 1: por request</h3>
+      <p>Un <code>INFO</code> por request en cada servicio: qué endpoint se llamó, qué llegó y con qué status respondió. Corre <em>antes</em> de Spring Security, así que también deja constancia de los 401 y 403.</p></div>
+    <div class="card"><h3>Nivel 2: por operación</h3>
+      <p>Lo que hace cada capa por dentro: el training creado, el aviso entregado, una compensación, un cambio de estado del circuito. <code>DEBUG</code> detalle, <code>INFO</code> negocio, <code>WARN</code> rechazos recuperables, <code>ERROR</code> solo lo que pide intervención manual.</p></div>
+  </div>
+  <div class="callout ok">
+    <span class="ttl">Sin datos sensibles</span>
+    Las cabeceras no se loguean (el token <code>Authorization</code> nunca llega al log), se enmascaran <code>password</code>, <code>token</code>, <code>access_token</code> y <code>secret</code>, y si un cuerpo no es JSON válido <strong>no se escribe</strong> (falla «cerrado»). El script de verificación comprueba que el secreto y los tokens no aparecen en ningún log.
+  </div>
+  <h3>El transactionId viaja entre servicios</h3>
+  <ol class="flow">
+    <li><code>gym-crm</code> genera un id por request y lo pone en cada línea de log (<code>[txId=…]</code>).</li>
+    <li>Lo devuelve en la cabecera <code>X-Transaction-Id</code> y dentro de todo error.</li>
+    <li>Lo manda al microservicio en esa misma cabecera.</li>
+    <li>El microservicio lo <strong>adopta</strong> en vez de inventar otro. Una operación se sigue en los dos logs con un solo comando:</li>
+  </ol>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>grep "38923a7e-9638-486b-9b56-aadaf3d68e1a" gym-crm.log trainer-workload.log</pre></div>
+  <div class="callout warn">
+    <span class="ttl">Por qué el microservicio valida el formato del id</span>
+    El valor que llega termina escrito en los logs. Si alguien mandara saltos de línea, podría <strong>falsificar líneas de log</strong>. Por eso solo se acepta si son letras, números y guiones, de 8 a 64 caracteres; cualquier otra cosa se descarta y se genera uno propio.
+  </div>
+</section>
+
+<!-- ========================= 08 ERRORES ========================= -->
+<section id="errores">
+  <h2>Errores: nunca un 500</h2>
+  <p>La rúbrica pide que errores como un <code>NullPointerException</code> no salgan como «Internal Server Error». No me alcanzó con razonar que no pasaba: lo <strong>probé</strong>. <code>NoServerErrorsFuzzTest</code>, en cada servicio, combina cada campo de cada request con unos 25 valores hostiles (nulos, tipos incorrectos, desbordes, fechas imposibles, inyecciones, textos de 50.000 caracteres), más JSON roto, rutas y cabeceras raras, todos los métodos HTTP y operaciones simultáneas, y exige que <strong>ninguna respuesta sea 5xx</strong>.</p>
+  <h3>Lo que encontré probando</h3>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Qué pasaba</th><th>Ahora</th><th>Cómo se evita que vuelva</th></tr>
+    <tr><td>1</td><td>Dos avisos simultáneos del mismo trainer se pisaban y <strong>se perdían minutos</strong> (el <code>save()</code> hacía <code>merge</code> y sobrescribía)</td><td>Se suman bien</td><td>Test de regresión determinista</td></tr>
+    <tr><td>2</td><td>Textos más largos que la columna de la base (nombre, dirección, nombre de training…) → <span class="pill r">500</span></td><td><span class="pill y">400</span></td><td><code>@Size</code> en los DTOs (<code>FieldLimits</code>)</td></tr>
+    <tr><td>3</td><td>Una cabecera con salto de línea: el firewall de Spring Security la rechazaba tarde, ya dentro de MVC → <span class="pill r">500</span></td><td><span class="pill y">400</span></td><td>Handler de <code>RequestRejectedException</code></td></tr>
+    <tr><td>4</td><td><strong>El NullPointerException:</strong> <code>{"trainersList":[null]}</code> llegaba al controller porque Bean Validation no valida elementos nulos de una lista → <span class="pill r">500</span></td><td><span class="pill y">400</span></td><td><code>List&lt;@NotNull @Valid …&gt;</code> + test</td></tr>
+    <tr><td>5</td><td>Dos <code>DELETE</code> simultáneos del mismo trainee: el que perdía la carrera → <span class="pill r">500</span></td><td><span class="pill y">409</span></td><td>Handlers de conflicto de concurrencia</td></tr>
+    <tr><td>6</td><td>Base de datos caída → <span class="pill r">500</span></td><td><span class="pill y">503</span> (con <code>Retry-After</code> en el microservicio)</td><td>Handlers de base no disponible</td></tr>
+  </table></div>
+  <div class="callout bad">
+    <span class="ttl">Una corrección mía</span>
+    En la etapa 6 te dije que ninguna entrada del cliente producía un 500. <strong>Era falso</strong> para el caso de la lista con un elemento nulo (hallazgo 4). Lo detectó la auditoría y ya está corregido.
+  </div>
+  <div class="callout warn">
+    <span class="ttl">Lo que sigue siendo un 500</span>
+    Queda un 500 genérico como <strong>última red</strong> para un bug que nadie previó: con un mensaje fijo, sin detalles internos (el detalle va al log). La rúbrica dice «nunca»; eliminar esa red haría que un bug imprevisto se vea peor, no mejor. Si preferís otro tratamiento, es una decisión tuya.
+  </div>
+</section>
+
+<!-- ========================= 09 PRUEBAS ========================= -->
+<section id="pruebas">
+  <h2>Cómo lo probé</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Módulo</th><th>Tests</th><th>Cobertura de líneas</th></tr>
+    <tr><td><code>gym-crm</code></td><td>590</td><td>98,64 %</td></tr>
+    <tr><td><code>trainer-workload-service</code></td><td>153</td><td>99,13 %</td></tr>
+    <tr><td><code>discovery-server</code></td><td>6</td><td>100 %</td></tr>
+  </table></div>
+  <div class="cov"><span>gym-crm</span><div class="track"><div class="fill" style="width:98.64%"></div></div><span>98,64 %</span></div>
+  <div class="cov"><span>trainer-workload-service</span><div class="track"><div class="fill" style="width:99.13%"></div></div><span>99,13 %</span></div>
+  <div class="cov"><span>discovery-server</span><div class="track"><div class="fill" style="width:100%"></div></div><span>100 %</span></div>
+  <p class="small muted">El build falla si un módulo baja del 80 % (regla de JaCoCo en el POM padre).</p>
+
+  <h3>Las técnicas que más valor dieron</h3>
+  <div class="grid">
+    <div class="card"><h4>Un servidor falso, pero real</h4>
+      <p><code>FakeWorkloadServer</code> (el servidor HTTP de la JDK) permite provocar timeouts, conexiones cortadas y errores 5xx <em>de verdad</em>. Con un mock no se prueba que el timeout realmente corta.</p></div>
+    <div class="card"><h4>Orden aleatorio (FIRST)</h4>
+      <p>Verifiqué el build con orden aleatorio de clases y métodos y con datos propios en cada test (usernames únicos, una base H2 con nombre propio). Si un test dependiera de otro, se rompería.</p></div>
+    <div class="card"><h4>Fuzz</h4>
+      <p>Cientos de entradas hostiles automáticas contra cada servicio. Encontró cuatro 500 reales que yo no había previsto (hallazgos 2 a 5 de la tabla de arriba).</p></div>
+    <div class="card"><h4>Transacción real</h4>
+      <p>La compensación se prueba con un gestor de transacciones real sobre H2, no con uno simulado: hay que ver el rollback ocurrir.</p></div>
+  </div>
+
+  <h3>La prueba de punta a punta</h3>
+  <p><code>scripts/verify-platform.sh</code> levanta los <strong>tres jars como procesos reales</strong> (puertos 28xxx y un secreto descartable) y verifica 47 puntos, cada uno con <code>[OK]</code> o <code>[FALLA]</code>:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Sección</th><th>Qué verifica</th></tr>
+    <tr><td>A</td><td>Arranque y registro en Eureka</td></tr>
+    <tr><td>B</td><td>Agregar y borrar trainings</td></tr>
+    <tr><td>C</td><td>Seguridad JWT</td></tr>
+    <tr><td>D</td><td>Trazabilidad: el mismo id en los dos logs</td></tr>
+    <tr><td>E</td><td>Entradas hostiles → ningún 500</td></tr>
+    <tr><td>F</td><td>El microservicio se cae: 503, rollback, circuito abierto y recuperación automática</td></tr>
+    <tr><td>G</td><td>Higiene de logs: sin secretos ni tokens, sin líneas <code>ERROR</code></td></tr>
+  </table></div>
+  <div class="callout ok"><span class="ttl">Resultado final</span>47 chequeos OK, 0 con falla. Y <code>mvn clean verify</code> desde una copia limpia del repo, en orden aleatorio, terminó con <code>BUILD SUCCESS</code>.</div>
+</section>
+
+<!-- ========================= 10 RUBRICA ========================= -->
+<section id="rubrica">
+  <h2>Rúbrica y evidencia</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Criterio</th><th>Pts</th><th>Dónde está la evidencia</th></tr>
+    <tr><td>Funcional; compila y corre sin errores</td><td>60</td><td>Matriz «requisito → implementación → test» del README; <code>mvn clean verify</code> en verde; 47/47 con procesos reales</td></tr>
+    <tr><td>Código limpio, patrones, ingeniería</td><td>10</td><td>Capas; interfaz con dos implementaciones (Strategy); notificador transaccional con compensación (una Saga simple); constantes centralizadas</td></tr>
+    <tr><td>Logging completo, con niveles, sin datos sensibles</td><td>10</td><td>Dos niveles + <code>transactionId</code> propagado; sección G del script y <code>TransactionTraceIntegrationTest</code></td></tr>
+    <tr><td>Tests ≥ 80 % y principios FIRST</td><td>10</td><td>98,6 / 99,1 / 100 %; orden aleatorio; datos propios; sin red ni dependencias entre tests</td></tr>
+    <tr><td>Específicos</td><td>10</td><td>Recursos en plural con el verbo correcto; borrar un trainee → un <code>DELETE</code> por training; timeout → 504; Swagger en ambos servicios; el fuzz de «nunca un 500»</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 11 EJECUTAR ========================= -->
+<section id="ejecutar">
+  <h2>Cómo ejecutarlo</h2>
+  <p>Requisitos: JDK 21, Maven 3.6.3 o superior y <code>openssl</code> (en Git Bash, Linux o macOS).</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c"># 1. Construir los tres jars</span>
+mvn clean package -DskipTests
+
+<span class="c"># 2. Un secreto compartido por gym-crm y el microservicio (mín. 32 caracteres; NUNCA va en el repo)</span>
+export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"
+
+<span class="c"># 3. Un servicio por terminal, en este orden</span>
+java -jar discovery-server/target/discovery-server-1.0-SNAPSHOT.jar
+java -jar trainer-workload-service/target/trainer-workload-service-1.0-SNAPSHOT.jar
+java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar</pre></div>
+  <div class="callout warn"><span class="ttl">Esperá ~30–60 segundos</span>Eureka y el balanceador de gym-crm refrescan su lista cada 30 s. Hasta que gym-crm vea al microservicio, agregar un training responde 503: es el comportamiento correcto del modo estricto, no un error.</div>
+  <div class="tablewrap"><table>
+    <tr><th>Qué</th><th>Dónde</th></tr>
+    <tr><td>Quién está registrado en Eureka</td><td><code>http://localhost:8761</code></td></tr>
+    <tr><td>Swagger de gym-crm</td><td><code>http://localhost:8080/swagger-ui.html</code></td></tr>
+    <tr><td>Swagger del microservicio</td><td><code>http://localhost:8081/swagger-ui.html</code></td></tr>
+    <tr><td>Métricas (incluye el circuit breaker)</td><td><code>http://localhost:8080/actuator/prometheus</code></td></tr>
+  </table></div>
+  <h3>Consultar las horas a mano</h3>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>TOKEN=$(bash scripts/service-token.sh workload:read)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/trainer-workloads/Carlos.Diaz</pre></div>
+  <h3>Verificación completa y gym-crm solo</h3>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c"># los 3 servicios reales + 47 chequeos</span>
+bash scripts/verify-platform.sh
+
+<span class="c"># gym-crm solo, como antes de esta tarea (sin Eureka, sin microservicio, sin el secreto)</span>
+java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.integration.workload.enabled=false --eureka.client.enabled=false</pre></div>
+</section>
+
+<!-- ========================= 12 DECISIONES ========================= -->
+<section id="decisiones">
+  <h2>Decisiones y límites</h2>
+  <p>Cada decisión tiene un costo. Estos son los que conviene que conozcas (están también en el README).</p>
+  <div class="tablewrap"><table>
+    <tr><th>Decisión</th><th>Lo que se gana</th><th>Lo que cuesta</th></tr>
+    <tr><td>Modo estricto (el aviso va en la transacción)</td><td>El CRM y el microservicio siempre coinciden</td><td>Sin el microservicio no se agregan trainings ni se borran trainees con trainings. Además, la llamada HTTP ocurre con una conexión a la base tomada, hasta 3 s</td></tr>
+    <tr><td>H2 en memoria con JPA (no un mapa)</td><td>Cumple «base en memoria» y deja el camino abierto a PostgreSQL</td><td>Los datos se pierden al reiniciar (lo pide el enunciado); con varias instancias, cada una tendría su base</td></tr>
+    <tr><td>Secreto simétrico (HS256)</td><td>Simple: un secreto compartido</td><td>El microservicio podría, en teoría, emitir tokens. Con RS256 solo tendría la clave pública. La repetición se acota con la vigencia de 2 minutos</td></tr>
+    <tr><td>Sin reintentos</td><td>Nunca se cuentan horas dos veces</td><td>Un fallo transitorio se le muestra al cliente, que reintenta</td></tr>
+    <tr><td>Nombre y estado del trainer</td><td>—</td><td>En el microservicio se actualizan solo cuando llega un aviso de ese trainer, no al editar el trainer en el CRM (el enunciado no pide avisar en ese caso)</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <span class="ttl">Dos ventanas chicas que no se pueden cerrar del todo</span>
+    No hay transacción distribuida entre una llamada HTTP y una base de datos. Quedan dos casos raros, documentados y logueados: el <strong>resultado ambiguo de un timeout</strong> y que <strong>falle la propia compensación</strong>.
+  </div>
+  <ul>
+    <li>El dashboard de Eureka no tiene autenticación (el enunciado no lo pide; en una red real se protege).</li>
+    <li>No hay Dockerfile ni docker-compose: los servicios se ejecutan como jars.</li>
+    <li><strong>Estructura del repo:</strong> el proyecto Maven del CRM quedó en la subcarpeta <code>gym-crm/</code>, con el <code>pom.xml</code> padre en la raíz. Si AutoCode o tu mentor esperan el proyecto directamente en la raíz del repo, eso no lo pude comprobar desde acá.</li>
+  </ul>
+
+  <h3>Mapa del repositorio</h3>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>pom.xml                      POM padre: versiones y regla de cobertura
+scripts/
+  service-token.sh           fabrica un token de servicio para probar a mano
+  verify-platform.sh         levanta los 3 servicios y verifica la plataforma
+discovery-server/            Eureka
+trainer-workload-service/    domain / repository / service / controller / dto / mapper / security / web.logging / config
+gym-crm/                     tu servicio original + integration/workload (cliente, circuit breaker, notificador)
+docs/                        esta explicación</pre></div>
+</section>
+
+<!-- ========================= 13 REPASO ========================= -->
+<section id="repaso">
+  <h2>Preguntas de repaso</h2>
+  <p>Para comprobar que quedó claro. Intentá responder antes de abrir cada respuesta.</p>
+
+  <details><summary><span class="q">1.</span>El microservicio está caído y hacés <code>POST /api/trainings</code>. ¿Qué pasa con el training en la base y qué recibe el cliente?</summary>
+    <p>El training <strong>no se guarda</strong> (la transacción se revierte) y el cliente recibe un <strong>503</strong> que dice que la operación no se realizó. Es así porque el aviso va <em>dentro</em> de la transacción del CRM (modo estricto): si no se confirma, no se confirma nada. Con el circuito abierto, la respuesta es inmediata en vez de esperar el timeout.</p></details>
+
+  <details><summary><span class="q">2.</span>¿Por qué no se reintenta automáticamente un aviso que dio timeout?</summary>
+    <p>Porque el <code>POST</code> no es idempotente y el timeout es <em>ambiguo</em>: el aviso pudo haberse aplicado igual. Reintentar contaría las horas dos veces. Tampoco se compensa a ciegas, porque se podrían restar horas que nunca se sumaron; queda un <code>ERROR … RESULTADO DESCONOCIDO</code> para revisar.</p></details>
+
+  <details><summary><span class="q">3.</span>Borrás un trainee con 3 trainings y falla el aviso del tercero. ¿Cómo queda cada lado?</summary>
+    <p><strong>gym-crm:</strong> rollback, el trainee sigue existiendo. <strong>Microservicio:</strong> ya había restado las horas de los dos primeros, así que se les manda el aviso inverso (<code>ADD</code>) para dejarlo como estaba. El cliente recibe un error que indica que no se realizó.</p></details>
+
+  <details><summary><span class="q">4.</span>¿Qué diferencia hay entre un 401 y un 403 en el microservicio?</summary>
+    <p><strong>401:</strong> el token no vale (firma incorrecta, vencido, otro emisor, otro destinatario, <code>alg=none</code>…). <strong>403:</strong> el token es válido pero le falta el permiso, por ejemplo intenta un <code>POST</code> con solo <code>workload:read</code>.</p></details>
+
+  <details><summary><span class="q">5.</span>¿Por qué <code>gym-crm</code> firma un token propio en vez de reenviar el del usuario?</summary>
+    <p>El token de un trainee no tiene permisos sobre el microservicio, y en el borrado en cascada de un trainee no hay un usuario cuyo token reutilizar. Un token de servicio, con emisor, destinatario y scope acotados y vigencia de 2 minutos, expresa exactamente «el CRM está llamando».</p></details>
+
+  <details><summary><span class="q">6.</span>¿Por qué el microservicio valida el formato del <code>X-Transaction-Id</code> que recibe?</summary>
+    <p>Porque ese valor termina escrito en los logs. Sin validarlo, alguien podría mandar saltos de línea y <strong>falsificar líneas de log</strong>. Solo se acepta si son letras, números y guiones de 8 a 64 caracteres; si no, se genera uno propio.</p></details>
+
+  <details><summary><span class="q">7.</span>¿Por qué un 4xx del microservicio no cuenta como falla para el circuit breaker?</summary>
+    <p>Un 4xx significa que el servicio está <em>vivo</em> y rechazó ese pedido en particular (token, datos). Abrir el circuito por eso dejaría de llamar a un servicio sano. Solo cuentan como falla lo que indica que el servicio no está sano: no disponible, timeout y 5xx.</p></details>
+
+  <details><summary><span class="q">8.</span>El fuzz terminó sin ningún 5xx. ¿Demuestra que es imposible recibir un 500?</summary>
+    <p>No. Demuestra que <em>con esas entradas</em> no ocurre (y en el camino encontró varios que sí ocurrían). Un bug que nadie previó todavía podría producir un 500, por eso queda una última red con mensaje fijo y sin detalles internos.</p></details>
+
+  <p class="muted small">Las preguntas de las etapas 3 a 7 que quedaron pendientes en la conversación siguen disponibles para que me las respondas cuando quieras.</p>
+</section>
+
+<footer>
+  <p>Proyecto: <code>gym-platform</code> · commit <code>b5993e6</code> en <code>main</code> · 749 tests · 47/47 chequeos de punta a punta. Para el detalle técnico completo, ver el <code>README.md</code> de la raíz del repo.</p>
+</footer>
+
+</div></main>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  try { var saved = localStorage.getItem('micro-theme'); if (saved) root.setAttribute('data-theme', saved); } catch (e) {}
+
+  function toggleTheme() {
+    var cur = root.getAttribute('data-theme');
+    if (!cur) cur = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('micro-theme', next); } catch (e) {}
+  }
+  document.getElementById('themeBtn').addEventListener('click', toggleTheme);
+  document.getElementById('themeBtnTop').addEventListener('click', toggleTheme);
+
+  var body = document.body;
+  document.getElementById('menuBtn').addEventListener('click', function () { body.classList.toggle('nav-open'); });
+  document.getElementById('scrim').addEventListener('click', function () { body.classList.remove('nav-open'); });
+  document.querySelectorAll('.toc a').forEach(function (a) { a.addEventListener('click', function () { body.classList.remove('nav-open'); }); });
+
+  var bar = document.getElementById('progress');
+  function onScroll() {
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h > 0 ? (window.scrollY / h) * 100 : 0) + '%';
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  var links = {};
+  document.querySelectorAll('.toc a').forEach(function (a) { links[a.getAttribute('href').slice(1)] = a; });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting && links[en.target.id]) {
+          Object.keys(links).forEach(function (k) { links[k].classList.remove('active'); });
+          links[en.target.id].classList.add('active');
+        }
+      });
+    }, { rootMargin: '-15% 0px -75% 0px' });
+    document.querySelectorAll('main section[id]').forEach(function (s) { io.observe(s); });
+  }
+
+  document.querySelectorAll('.code .copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.parentNode.querySelector('pre').innerText;
+      var done = function () { btn.textContent = '¡Copiado!'; setTimeout(function () { btn.textContent = 'Copiar'; }, 1500); };
+      try { navigator.clipboard.writeText(text).then(done, function () {}); } catch (e) {}
+    });
+  });
+})();
+</script>
+</body>
+</html>

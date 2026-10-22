@@ -16,11 +16,11 @@ final class ApiDescriptions {
     static final String CONFLICT = "El perfil ya esta en el estado pedido (activar/desactivar no es idempotente)";
     static final String TOO_MANY_REQUESTS = "Usuario bloqueado por demasiados intentos fallidos: la cabecera Retry-After indica los segundos de espera";
 
-    // Operaciones que avisan a trainer-workload-service (agregar un training, borrar un trainee): si el aviso
-    // no se confirma, la operacion se revierte entera.
-    static final String WORKLOAD_REJECTED = "trainer-workload-service rechazo el aviso (token o aviso invalido, o fallo interno de el): la operacion se revirtio";
-    static final String WORKLOAD_UNAVAILABLE = "trainer-workload-service no esta disponible (caido, sin instancias en Eureka o con el circuit breaker abierto): la operacion se revirtio";
-    static final String WORKLOAD_TIMEOUT = "trainer-workload-service no respondio a tiempo: la operacion se revirtio";
+    // Operaciones que publican un aviso para trainer-workload-service en el broker (agregar un training, borrar un
+    // trainee): si el broker no confirma el aviso, la operacion se revierte entera.
+    static final String WORKLOAD_REJECTED = "El broker de mensajeria rechazo el aviso (credenciales invalidas o aviso que no se pudo armar): la operacion se revirtio";
+    static final String WORKLOAD_UNAVAILABLE = "El broker de mensajeria (ActiveMQ) no esta disponible: el aviso no se publico y la operacion se revirtio";
+    static final String WORKLOAD_TIMEOUT = "El broker de mensajeria no confirmo el aviso a tiempo: la operacion se revirtio";
 
     private ApiDescriptions() {
     }

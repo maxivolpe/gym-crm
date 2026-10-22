@@ -35,11 +35,11 @@ public class OpenApiConfig {
                 .info(new Info()
                         .title("Trainer Workload Service API")
                         .version("1.0")
-                        .description("Calcula las horas de entrenamiento de cada trainer por anio y mes a partir de "
-                                + "los avisos que manda gym-crm. Toda la API pide un token de servicio JWT "
-                                + "(Authorization: Bearer <token>) firmado por gym-crm con scope workload:write "
-                                + "para registrar avisos y workload:read para consultar. Cada request lleva un "
-                                + "transactionId (cabecera X-Transaction-Id) que aparece en los logs."))
+                        .description("Consulta las horas de entrenamiento de cada trainer por anio y mes. Los avisos "
+                                + "de gym-crm no llegan por esta API: se reciben como mensajes de una cola de "
+                                + "ActiveMQ. Toda la API pide un token de servicio JWT (Authorization: Bearer "
+                                + "<token>) con scope workload:read. Cada request lleva un transactionId "
+                                + "(cabecera X-Transaction-Id) que aparece en los logs."))
                 .components(new Components().addSecuritySchemes(BEARER_AUTH,
                         new SecurityScheme()
                                 .name(BEARER_AUTH)

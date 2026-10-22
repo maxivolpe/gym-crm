@@ -9,7 +9,7 @@
             regla de cobertura): cada version se declara UNA vez aca y los servicios no la repiten.
          2) AGREGAR los modulos, para construir todo con un solo `mvn verify` desde la raiz.
          No contiene codigo ni dependencias: los servicios NO comparten clases (ni DTOs ni entidades),
-         se hablan solo por HTTP. Asi cada uno se puede construir, probar y desplegar por separado
+         se hablan solo por mensajes (ActiveMQ) y HTTP. Asi cada uno se puede construir, probar y desplegar por separado
          (`mvn -pl gym-crm -am verify`). -->
     <parent>
         <groupId>org.springframework.boot</groupId>
@@ -29,6 +29,7 @@
 
     <modules>
         <module>discovery-server</module>
+        <module>message-broker</module>
         <module>trainer-workload-service</module>
         <module>gym-crm</module>
     </modules>
@@ -47,23 +48,18 @@
         <jjwt.version>0.13.0</jjwt.version>
         <springdoc.version>2.7.0</springdoc.version>
 
-        <!-- Spring Cloud (Eureka, circuit breaker, load balancer). Cada "release train" de Spring
+        <!-- Spring Cloud (Eureka y load balancer). Cada "release train" de Spring
              Cloud es compatible con UNA linea de Spring Boot: la 2024.0.x es la de Boot 3.4.x (la de
              este proyecto). Cambiar de Boot obliga a cambiar este numero. -->
         <spring-cloud.version>2024.0.3</spring-cloud.version>
-
-        <!-- Circuit breaker (Task_Microservices, punto 6). Se usa Resilience4j directamente, sin la capa de
-             abstraccion de Spring Cloud: asi la configuracion (que cuenta como falla, cuando se abre) es
-             explicita y testeable, y no depende de lo que autoconfigure otra libreria. -->
-        <resilience4j.version>2.3.0</resilience4j.version>
     </properties>
 
     <!-- dependencyManagement FIJA versiones pero no agrega nada al classpath: cada modulo declara
          las dependencias que realmente usa, sin version. -->
     <dependencyManagement>
         <dependencies>
-            <!-- BOM de Spring Cloud: fija la version de TODAS sus librerias (Eureka, load balancer,
-                 circuit breaker...) para que sean compatibles entre si; los modulos las declaran sin
+            <!-- BOM de Spring Cloud: fija la version de TODAS sus librerias (Eureka, load
+                 balancer...) para que sean compatibles entre si; los modulos las declaran sin
                  version. "import" incorpora ese BOM sin heredar de el (ya heredamos de Boot). -->
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
@@ -89,18 +85,6 @@
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-jackson</artifactId>
                 <version>${jjwt.version}</version>
-            </dependency>
-
-            <!-- Resilience4j: el circuit breaker y su integracion con las metricas de Micrometer. -->
-            <dependency>
-                <groupId>io.github.resilience4j</groupId>
-                <artifactId>resilience4j-circuitbreaker</artifactId>
-                <version>${resilience4j.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.github.resilience4j</groupId>
-                <artifactId>resilience4j-micrometer</artifactId>
-                <version>${resilience4j.version}</version>
             </dependency>
 
             <!-- Documentacion de la API (Swagger / OpenAPI 3). Ver el comentario en gym-crm/pom.xml

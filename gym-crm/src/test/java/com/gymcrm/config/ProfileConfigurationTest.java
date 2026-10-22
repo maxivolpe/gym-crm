@@ -17,6 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,7 +32,8 @@ class ProfileConfigurationTest {
     /** Variables de entorno simuladas, como las que tendria un despliegue de stg o prod. */
     private static final Map<String, Object> DEPLOYMENT_ENV = Map.of(
             "DB_HOST", "db.internal", "DB_USERNAME", "gymcrm_app", "DB_PASSWORD", "desde-el-entorno",
-            "JWT_SECRET", "secreto-jwt-de-prueba-con-mas-de-32-caracteres");
+            "JWT_SECRET", "secreto-jwt-de-prueba-con-mas-de-32-caracteres",
+            "BROKER_URL", "tcp://broker.internal:61616", "BROKER_PASSWORD", "broker-secreto-de-prueba");
 
     /**
      * Entorno aislado: se quitan las variables y propiedades REALES de la maquina (FIRST: el
@@ -42,7 +44,12 @@ class ProfileConfigurationTest {
         MutablePropertySources sources = environment.getPropertySources();
         sources.remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         sources.remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
-        sources.addFirst(new MapPropertySource("simulatedEnv", simulatedEnv));
+        // Los tests de Spring apagan la mensajeria (src/test/resources/config); aca se la vuelve a encender, porque lo
+        // que se verifica es la configuracion REAL de cada perfil. El mapa recibido puede volver a apagarla.
+        Map<String, Object> withMessaging = new java.util.HashMap<>();
+        withMessaging.put("gymcrm.integration.workload.enabled", "true");
+        withMessaging.putAll(simulatedEnv);
+        sources.addFirst(new MapPropertySource("simulatedEnv", withMessaging));
         ConfigDataEnvironmentPostProcessor.applyTo(environment, new DefaultResourceLoader(), null, profiles);
         return environment;
     }
@@ -113,7 +120,7 @@ class ProfileConfigurationTest {
 
     @Test
     void jwt_enLocal_elSecretoEsOpcional_yAusenteGeneraUnaClaveEfimera() {
-        ConfigurableEnvironment local = resolve(Map.of(), "local");
+        ConfigurableEnvironment local = resolve(Map.of("BROKER_PASSWORD", "x"), "local");
 
         assertEquals("", local.getProperty("gymcrm.security.jwt.secret"));
         assertDoesNotThrow(() -> RequiredSettingsValidatorTest.validate(local));
@@ -148,7 +155,7 @@ class ProfileConfigurationTest {
 
     @Test
     void dev_conSoloElPassword_arrancaSinErroresDeConfiguracion() {
-        ConfigurableEnvironment env = resolve(Map.of("DB_PASSWORD", "x", "JWT_SECRET", "y"), "dev");
+        ConfigurableEnvironment env = resolve(Map.of("DB_PASSWORD", "x", "JWT_SECRET", "y", "BROKER_PASSWORD", "z"), "dev");
 
         assertDoesNotThrow(() -> RequiredSettingsValidatorTest.validate(env));
     }
@@ -196,6 +203,83 @@ class ProfileConfigurationTest {
         assertEquals("never", prod.getProperty("management.endpoint.health.show-details"));
         assertEquals("health,info,metrics,prometheus", local.getProperty("management.endpoints.web.exposure.include"));
         assertEquals("always", local.getProperty("management.endpoint.health.show-details"));
+    }
+
+    // ---- Mensajeria (Task_Messaging): el broker de cada entorno --------------------------------------------
+
+    @ParameterizedTest
+    @CsvSource({
+            "local, tcp://broker.internal:61616",
+            "dev,   tcp://broker.internal:61616",
+            "stg,   tcp://broker.internal:61616",
+            "prod,  tcp://broker.internal:61616"
+    })
+    void cadaPerfil_tomaLaDireccionDelBrokerDeLaVariableDeEntorno(String profile, String expectedUrl) {
+        ConfigurableEnvironment env = resolve(DEPLOYMENT_ENV, profile);
+
+        assertEquals(expectedUrl, env.getProperty("spring.activemq.broker-url"));
+        assertEquals("gymcrm", env.getProperty("spring.activemq.user"));
+        assertEquals("broker-secreto-de-prueba", env.getProperty("spring.activemq.password"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"local, 3s", "dev, 5s", "stg, 3s", "prod, 2s"})
+    void cadaPerfil_tieneSuTimeoutDeEnvio(String profile, String expectedTimeout) {
+        assertEquals(expectedTimeout, resolve(DEPLOYMENT_ENV, profile).getProperty("gymcrm.integration.workload.send-timeout"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "dev", "stg", "prod"})
+    void broker_elPasswordSaleSoloDeLaVariableDeEntorno_enTodosLosPerfiles(String profile) {
+        Map<String, Object> withoutBrokerPassword = new java.util.HashMap<>(DEPLOYMENT_ENV);
+        withoutBrokerPassword.remove("BROKER_PASSWORD");
+
+        // Sin BROKER_PASSWORD no hay valor por defecto: la app no arranca, y el mensaje nombra la variable (no su valor).
+        String failure = startupFailure(resolve(withoutBrokerPassword, profile));
+        assertTrue(failure.contains("BROKER_PASSWORD"));
+        assertFalse(failure.contains("broker-secreto-de-prueba"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stg", "prod"})
+    void stgYProd_exigenLaDireccionDelBrokerExplicita(String profile) {
+        Map<String, Object> withoutBrokerUrl = new java.util.HashMap<>(DEPLOYMENT_ENV);
+        withoutBrokerUrl.remove("BROKER_URL");
+
+        assertTrue(startupFailure(resolve(withoutBrokerUrl, profile)).contains("BROKER_URL"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "dev"})
+    void localYDev_sinBROKER_URL_usanElBrokerDeLaMaquina(String profile) {
+        ConfigurableEnvironment env = resolve(Map.of("DB_PASSWORD", "x", "JWT_SECRET", "y", "BROKER_PASSWORD", "z"), profile);
+
+        assertEquals("tcp://localhost:61616", env.getProperty("spring.activemq.broker-url"));
+        assertDoesNotThrow(() -> RequiredSettingsValidatorTest.validate(env));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, true", "false, false"})
+    void elHealthDeJms_siguealInterruptorDeLaMensajeria(String enabled, String healthEnabled) {
+        ConfigurableEnvironment env = resolve(Map.of("gymcrm.integration.workload.enabled", enabled), "local");
+
+        assertEquals(healthEnabled, env.getProperty("management.health.jms.enabled"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "dev", "stg", "prod"})
+    void lasSesionesJmsSeReutilizan_conMasLugarQueElDefault(String profile) {
+        // El cache de sesiones por defecto es 1: con requests simultaneos, cada envio crearia y cerraria una sesion.
+        assertEquals("10", resolve(DEPLOYMENT_ENV, profile).getProperty("spring.jms.cache.session-cache-size"));
+    }
+
+    @Test
+    void conLaIntegracionApagada_noSeExigenLasCredencialesDelBroker() {
+        Map<String, Object> withoutBroker = new java.util.HashMap<>();
+        withoutBroker.put("gymcrm.integration.workload.enabled", "false");
+        ConfigurableEnvironment env = resolve(withoutBroker, "local");
+
+        assertDoesNotThrow(() -> RequiredSettingsValidatorTest.validate(env));
     }
 
     private static String stripClasspath(String location) {

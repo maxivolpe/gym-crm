@@ -1,94 +1,107 @@
 # Gym Platform
 
-Plataforma del Gym CRM sobre Spring Boot: el monolito original (`gym-crm`) y los dos servicios que se le suman en
-`Task_Microservices`: un microservicio que calcula las horas mensuales de cada trainer
-(`trainer-workload-service`) y el registro de servicios Eureka (`discovery-server`).
+Plataforma del Gym CRM sobre Spring Boot: el monolito original (`gym-crm`) y los servicios que se le suman:
+`trainer-workload-service` (calcula las horas mensuales de cada trainer), `discovery-server` (registro Eureka) y, desde
+`Task_Messaging`, `message-broker` (ActiveMQ), por donde `gym-crm` le avisa al microservicio **sin llamarlo**.
 
-El repo es un **monorepo Maven**: un POM padre (`pom.xml`) que fija versiones y la regla de cobertura, y un modulo
-por servicio. Los servicios **no comparten codigo**: se hablan solo por HTTP, y cada uno se construye y se arranca
-por separado.
+El repo es un **monorepo Maven**: un POM padre (`pom.xml`) que fija versiones y la regla de cobertura, y un modulo por
+servicio. Los servicios **no comparten codigo**: se hablan solo por mensajes (el contrato JSON de mas abajo), y cada uno
+se construye y se arranca por separado.
 
 ```
-                         +-----------------------------+
-                         |  discovery-server (Eureka)  |   :8761
-                         +-------^---------------^-----+
-                      se registra|               |se registra
-                                 |               |
- cliente --JWT de usuario--> gym-crm ------------+----------------> trainer-workload-service
-                             :8080     POST /api/trainer-workloads      :8081
-                               |       JWT de servicio + circuit            |
-                               |       breaker + X-Transaction-Id           |
-                               v                                            v
-                       H2 (local) / PostgreSQL                      H2 en memoria
+ cliente --JWT de usuario--> gym-crm ----------------------+
+                             :8080   publica un aviso      |   cola  trainer-workload.updates
+                               |     (JSON, persistente)   v
+                               |                  +-----------------------+
+                               |                  | message-broker        |  ActiveMQ  :61616
+                               |                  | (cola + DLQ por cola) |
+                               |                  +-----------+-----------+
+                               |                              | los retira cuando puede
+                               v                              v
+                       H2 (local) / PostgreSQL        trainer-workload-service  :8081   <-- GET (consulta, JWT de servicio)
+                                                              |
+                                                              v
+                                                       H2 en memoria
+
+   discovery-server (Eureka) :8761   <- los dos servicios se registran; ya NO se usa para llamarse (informativo)
 ```
 
 | Modulo | Que es | Puerto |
 |---|---|---|
-| [`gym-crm/`](gym-crm/README.md) | API REST del gimnasio (trainees, trainers, trainings). Es el servicio original. | 8080 |
-| [`trainer-workload-service/`](trainer-workload-service/) | Microservicio: recibe avisos de gym-crm y calcula las horas de cada trainer por anio y mes. | 8081 |
-| [`discovery-server/`](discovery-server/) | Servidor Eureka (service discovery). | 8761 |
+| [`gym-crm/`](gym-crm/README.md) | API REST del gimnasio (trainees, trainers, trainings). Publica un aviso por cada training que se agrega o se borra. | 8080 |
+| [`trainer-workload-service/`](trainer-workload-service/) | Microservicio: consume los avisos de la cola, calcula las horas de cada trainer por anio y mes, y las expone por una API de consulta. | 8081 |
+| [`message-broker/`](message-broker/) | Broker ActiveMQ Classic embebido, como proceso aparte: usuario y password, mensajes en disco y una cola de mensajes muertos por cola. | 61616 |
+| [`discovery-server/`](discovery-server/) | Servidor Eureka (service discovery). Informativo desde `Task_Messaging`. | 8761 |
 
 ## Como ejecutarlo
 
-Requisitos: **JDK 21**, Maven 3.6.3 o superior y `openssl` (Git Bash, Linux o macOS). No hay Maven Wrapper.
+Requisitos: **JDK 21**, Maven 3.6.3 o superior y `openssl` (Git Bash, Linux o macOS). No hay Maven Wrapper ni Docker: el
+broker es el modulo `message-broker`, un jar mas.
 
 ```bash
-# 1. Construir los tres jars (con los tests: mvn clean verify)
+# 1. Construir los jars (con los tests: mvn clean verify)
 mvn clean package -DskipTests
 
-# 2. Un secreto compartido por gym-crm y el microservicio (minimo 32 caracteres; NUNCA va en el repo)
-export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"
-#   PowerShell:  $env:SERVICE_JWT_SECRET = [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Max 256 }))
+# 2. Secretos (NUNCA van en el repo). Uno para el broker y otro para consultar al microservicio.
+export BROKER_PASSWORD="$(openssl rand -base64 24)"         # lo usan el broker, gym-crm y el microservicio
+export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"      # solo el microservicio (minimo 32 caracteres)
+#   PowerShell:  $env:BROKER_PASSWORD = [Convert]::ToBase64String((1..24 | ForEach-Object { Get-Random -Max 256 }))
 
-# 3. Un servicio por terminal, en este orden
-java -jar discovery-server/target/discovery-server-1.0-SNAPSHOT.jar
+# 3. Un servicio por terminal. El orden recomendado es este, pero ya no es obligatorio (ver abajo)
+java -jar message-broker/target/message-broker-1.0-SNAPSHOT.jar
 java -jar trainer-workload-service/target/trainer-workload-service-1.0-SNAPSHOT.jar
 java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar
+java -jar discovery-server/target/discovery-server-1.0-SNAPSHOT.jar        # opcional: solo para ver el registro
 ```
 
-La variable `SERVICE_JWT_SECRET` tiene que existir en **las terminales de gym-crm y del microservicio** (o en las
-*Run Configurations* de IntelliJ) con el mismo valor; si falta, el servicio no arranca y el mensaje la nombra.
+Sin `discovery-server` los dos servicios loguean avisos de conexion rechazada a Eureka; se silencian con
+`--eureka.client.enabled=false`. `BROKER_PASSWORD` tiene que existir (con el mismo valor) en las terminales del broker, de
+gym-crm y del microservicio, o en sus *Run Configurations* de IntelliJ; si falta, el servicio no arranca y el mensaje la
+nombra.
+
+**El orden de arranque ya no importa.** El microservicio puede arrancar *antes* que el broker (su API HTTP anda, su
+`/actuator/health` da 503 por el broker y el consumidor se conecta solo cuando aparece) y puede estar caido mientras
+`gym-crm` sigue operando: los avisos esperan en la cola, en disco, y se procesan cuando vuelve.
 
 | Que | Donde |
 |---|---|
-| Dashboard de Eureka (quien esta registrado) | http://localhost:8761 |
 | Swagger UI de gym-crm | http://localhost:8080/swagger-ui.html |
-| Swagger UI del microservicio | http://localhost:8081/swagger-ui.html |
-| Metricas (incluye el circuit breaker) | http://localhost:8080/actuator/prometheus |
+| Swagger UI del microservicio (consultas) | http://localhost:8081/swagger-ui.html |
+| Dashboard de Eureka (quien esta registrado) | http://localhost:8761 |
+| Health de cada servicio (incluye el broker) | http://localhost:8080/actuator/health , http://localhost:8081/actuator/health |
+| Metricas | http://localhost:8080/actuator/prometheus |
 
-> **Espera ~30-60 s** tras levantar los tres antes de la primera operacion que avisa al microservicio: Eureka y el
-> load balancer de gym-crm refrescan su lista de instancias cada 30 s (y cachean 35 s). Mientras `gym-crm` no ve al
-> microservicio, agregar un training responde **503** ("la operacion no se realizo"), que es el comportamiento
-> correcto. Para una demo se puede acelerar arrancando gym-crm con
-> `--eureka.client.registry-fetch-interval-seconds=3 --spring.cloud.loadbalancer.cache.ttl=3s`.
-
-**Probar a mano.** Las altas (`POST /api/trainees`, `POST /api/trainers`) son publicas y devuelven un token de
-usuario; con el se agrega un training (`POST /api/trainings`). Para consultar las horas en el microservicio hace
-falta un token de **servicio** con scope de lectura:
+**Probar a mano.** Las altas (`POST /api/trainees`, `POST /api/trainers`) son publicas y devuelven un token de usuario; con
+el se agrega un training (`POST /api/trainings`). El aviso viaja por la cola y, un instante despues, las horas se pueden
+consultar en el microservicio con un token de **servicio** (scope `workload:read`):
 
 ```bash
-TOKEN=$(bash scripts/service-token.sh workload:read)         # token de servicio, 30 min
+TOKEN=$(bash scripts/service-token.sh)                       # token de servicio, 30 min
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/trainer-workloads/Carlos.Diaz
 # o pegarlo en el boton "Authorize" de http://localhost:8081/swagger-ui.html
 ```
 
-**Correr `gym-crm` solo** (sin Eureka, sin microservicio y sin el secreto), como antes de esta tarea:
+**Correr `gym-crm` solo** (sin broker, sin microservicio y sin `BROKER_PASSWORD`), como antes de estas tareas:
 `java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar --gymcrm.integration.workload.enabled=false --eureka.client.enabled=false`.
 
 ### Verificacion automatica de punta a punta
 
 ```bash
+mvn clean package -DskipTests
 bash scripts/verify-platform.sh
 ```
 
-Levanta los tres servicios como procesos reales (puertos 28xxx, un secreto descartable) y verifica 47 puntos con
-`[OK]` / `[FALLA]` cada uno: arranque y registro en Eureka, agregar y borrar trainings, seguridad JWT, trazabilidad
-entre logs, errores sin 500, la caida del microservicio con su circuit breaker, y la higiene de los logs. Devuelve
-codigo 0 solo si todo pasa.
+Levanta el broker, `gym-crm` y **dos instancias** del microservicio como procesos reales (puertos 28xxx, secretos
+descartables) y verifica 77 puntos con `[OK]` / `[FALLA]` cada uno: arranque y registro en Eureka, avisos por la
+cola, escalado entre instancias, mensajes invalidos a la DLQ, el broker y el microservicio caidos, seguridad JWT,
+trazabilidad entre logs, errores sin 500 y la higiene de los logs. Devuelve codigo 0 solo si todo pasa.
 
-## Contrato entre los servicios
+## Contrato del mensaje
 
-`POST /api/trainer-workloads` (lo llama gym-crm; requiere token de servicio con scope `workload:write`):
+`gym-crm` publica en la cola `trainer-workload.updates`; el microservicio lee de la misma. Es lo unico que los dos
+comparten (cada uno tiene su propia clase para el cuerpo).
+
+Cuerpo: JSON de texto.
 
 ```json
 {
@@ -97,215 +110,257 @@ codigo 0 solo si todo pasa.
 }
 ```
 
-Responde `200 OK` sin cuerpo. `trainingDuration` va en **minutos** (1 a 1440). `ADD` suma esa duracion al mes de
-`trainingDate`; `DELETE` la resta, sin bajar de cero (un mes que queda en cero desaparece del resumen). Un `DELETE` de
-un trainer del que nunca hubo un aviso se ignora (con un `WARN`): como la base es en memoria y puede haberse
-reiniciado, rechazarlo bloquearia una operacion legitima de gym-crm. Cada aviso trae los datos vigentes del trainer
-(nombre y estado): se guardan los ultimos.
+| Propiedad del mensaje | Valor | Para que sirve |
+|---|---|---|
+| `_type` | `workloadUpdate` | identificador **logico** del tipo: no viaja el nombre de una clase Java, que ataria al consumidor a las clases de gym-crm. Cada servicio lo asocia a la suya |
+| `JMSXGroupID` | username del trainer | el broker entrega **todos los avisos de un trainer al mismo consumidor y en orden** (ver "Escalado") |
+| `transactionId` | el del request original | para seguir una operacion en los logs de los dos servicios |
+| modo de entrega | `PERSISTENT` | el broker lo guarda en disco antes de confirmar |
+| `JMSMessageID` | lo asigna el broker | identifica el mensaje, y se conserva en las reentregas: el consumidor lo usa para no aplicarlo dos veces |
 
-| Consulta (scope `workload:read`) | Respuesta |
+`trainingDuration` va en **minutos** (1 a 1440). `ADD` suma esa duracion al mes de `trainingDate`; `DELETE` la resta, sin
+bajar de cero (un mes que queda en cero desaparece del resumen). Un `DELETE` de un trainer del que nunca hubo un aviso se
+ignora (con un `WARN`): como la base es en memoria y puede haberse reiniciado, rechazarlo bloquearia una operacion
+legitima. Cada aviso trae los datos vigentes del trainer (nombre y estado): se guardan los ultimos.
+
+**API de consulta del microservicio** (solo lectura; scope `workload:read`):
+
+| Consulta | Respuesta |
 |---|---|
 | `GET /api/trainer-workloads/{username}` | `{ trainerUsername, trainerFirstName, trainerLastName, trainerStatus, years: [ { year, months: [ { month, trainingSummaryDuration } ] } ] }`; `404` si nunca hubo un aviso de ese trainer |
 | `GET /api/trainer-workloads/{username}/years/{year}/months/{month}` | `{ trainerUsername, year, month, trainingSummaryDuration }` (0 si ese mes no tuvo entrenamientos) |
 
-## Requisitos del enunciado y donde estan
+## Task_Messaging: requisitos y donde estan
 
-| # | Requisito (`Task_Microservices`) | Implementacion | Como se prueba |
+| # | Requisito | Implementacion | Como se prueba |
 |---|---|---|---|
-| 1 | Aplicacion Spring Boot separada (microservicio) | modulo `trainer-workload-service` | arranca como jar propio; `verify-platform.sh` |
-| 2 | Endpoint REST que recibe username, nombre, apellido, isActive, fecha, duracion y accion ADD/DELETE; responde 200 | `TrainerWorkloadController`, `WorkloadUpdateRequest` | `TrainerWorkloadControllerTest`, `WorkloadUpdateRequestTest`, `TrainerWorkloadApiIntegrationTest` |
-| 3 | Servicio que calcula el resumen mensual en una base **en memoria** con el modelo username / nombre / apellido / estado / anios (lista) / meses (lista) / duracion; y devuelve las horas de un mes | H2 en memoria + JPA: `TrainerWorkload` (agregado), `TrainerWorkloadServiceImpl`, `TrainerWorkloadMapper`; consulta de un mes | `TrainerWorkloadTest`, `TrainerWorkloadRepositoryTest`, `TrainerWorkloadServiceIntegrationTest` (incluye concurrencia) |
-| 4 | El monolito llama al microservicio cada vez que se agrega o se borra un training | `TrainerWorkloadNotifier` desde `TrainingServiceImpl.createTraining` y `TraineeServiceImpl.deleteTraineeProfile` | `WorkloadIntegrationTest`, `TrainerWorkloadNotifierTest` |
-| 5 | Discovery con Eureka | `discovery-server`; los dos servicios se registran y gym-crm resuelve el microservicio **por nombre** | `DiscoveryServerApplicationTest`; `verify-platform.sh` (seccion A) |
-| 6 | Circuit breaker | Resilience4j en `WorkloadClientConfig` + `HttpTrainerWorkloadClient` | `HttpTrainerWorkloadClientTest` (abre, rechaza sin llamar, se recupera), `WorkloadIntegrationTest`; `verify-platform.sh` (seccion F) |
-| 7 | Autorizacion con token Bearer JWT entre servicios | `ServiceTokenIssuer` (gym-crm) + Spring Security resource server con scopes (microservicio) | `ServiceTokenIssuerTest`, `SecurityIntegrationTest` (22 casos), `verify-platform.sh` (seccion C) |
-| 8 | Dos niveles de log; `transactionId` que se pasa a los servicios downstream | `TransactionIdFilter` + `RequestResponseLoggingFilter` en cada servicio; cabecera `X-Transaction-Id` | `TransactionTraceIntegrationTest`, `HttpTrainerWorkloadClientTest`; `verify-platform.sh` (seccion D) |
-| N1 | REST de nivel 2 de Richardson | recursos en plural (`/trainer-workloads/{username}/years/{y}/months/{m}`), verbo HTTP correcto y codigos de estado | contrato OpenAPI verificado en tests |
-| N2 | Entender cuando se puede borrar un training | **Solo al borrar su trainee** (cascada, Nota 7 de Task_Hibernate): no hay endpoint de borrado de trainings ni de trainers. Por eso el borrado de un trainee manda **un `DELETE` por cada training** | `TraineeServiceImplTest`, `WorkloadIntegrationTest` |
+| 1 | Reemplazar la comunicacion REST entre microservicios por comunicacion **asincronica** con ActiveMQ | gym-crm publica con `JmsTemplate` (`JmsTrainerWorkloadClient`); el microservicio consume con `@JmsListener` (`WorkloadMessageListener`); el broker es el modulo `message-broker`. Se elimino el cliente HTTP, el circuit breaker, el load balancer y el `POST /api/trainer-workloads` | `WorkloadMessagingIntegrationTest`, `WorkloadConsumerIntegrationTest` (broker real en la JVM); `verify-platform.sh` (broker, gym-crm y 2 microservicios reales) |
+| 2 | (Opcional) Dead letter queue para mensajes invalidos (falta informacion requerida) | `WorkloadMessageConverter` valida cada mensaje; el invalido va **directo** a `DLQ.trainer-workload.updates` con su cuerpo original y el motivo (`DeadLetterPublisher`) | `WorkloadMessageConverterTest`, `DeadLetterPublisherTest`, `WorkloadMessageFuzzTest`, `WorkloadConsumerIntegrationTest` |
 
-## Criterios de evaluacion y donde estan
+### Criterio 5 de la rubrica (10 pts)
 
-| # | Criterio | Pts | Evidencia |
-|---|---|---|---|
-| 1 | Todo lo funcional segun los requisitos; la aplicacion compila y corre sin errores | 60 | `mvn clean verify` desde una copia limpia, en orden aleatorio, en verde; `scripts/verify-platform.sh` levanta los 3 servicios reales y pasa 47/47 chequeos (matriz de requisitos arriba) |
-| 2 | Codigo limpio (SOLID, KISS, DRY), patrones, excelencia de ingenieria | 10 | capas controller / service / repository / domain; puerto `TrainerWorkloadClient` con dos implementaciones (Strategy); notificador transaccional con compensacion (Saga simple); circuit breaker; constantes centralizadas (`FieldLimits`, `WorkloadScopes`); 0 imports sin usar ni restos de depuracion |
-| 3 | Logging completo, con niveles, detallado y **sin datos sensibles** | 10 | dos niveles + `transactionId` propagado (ver "Logging y trazabilidad"); el secreto de servicio y los tokens no aparecen en ningun log (chequeos G de `verify-platform.sh` y `TransactionTraceIntegrationTest`) |
-| 4 | Tests unitarios con >= 80 % de lineas y principios FIRST | 10 | ver "Pruebas": 98,6 % / 99,1 % / 100 % por modulo; orden aleatorio; datos propios en cada test; sin dependencia de la red ni de otros tests |
-| 5 | Especificos: endpoints bien nombrados; el borrado de un trainee invoca al microservicio; timeouts manejados; contrato Swagger; **nunca un 500** por un NullPointerException u otro error | 10 | recursos en plural con el verbo correcto; `WorkloadIntegrationTest` (borrado de un trainee => un `DELETE` por training); timeout => 504 (`HttpTrainerWorkloadClientTest`); Swagger UI de los dos servicios; `NoServerErrorsFuzzTest` en cada servicio |
+| Criterio especifico | Como se cumple |
+|---|---|
+| **Manejo de errores de los mensajes** | Tres destinos claros. (a) *Invalido* (JSON roto, sin tipo, informacion requerida ausente): va directo a la DLQ, sin reintentos inutiles, con `dlqReason`. (b) *Falla pasajera* al aplicarlo (p. ej. la base no responde): la sesion hace rollback y el broker lo reentrega con espera creciente (0,5 s, 1 s, 2 s... tope configurable); agotados los reintentos, el broker lo manda a la **misma** DLQ. (c) *Entrega repetida* (el servicio aplica el aviso y se cae antes de confirmarle al broker): el `JMSMessageID` queda marcado en la misma transaccion que el cambio, y la reentrega se ignora. Si publicar en la DLQ falla, el original no se confirma: nunca se pierde un mensaje |
+| **Configuracion JMS por entorno (perfiles)** | `local` / `dev` / `stg` / `prod` en los tres modulos que hablan con el broker: ver "Perfiles y entornos"; cada perfil se resuelve y se verifica en `ProfileConfigurationTest` (gym-crm y microservicio), sin necesitar un broker |
+| **Escalado horizontal de los consumidores** | Competing consumers sobre una sola cola: `gymcrm.workload.messaging.consumers` hilos por instancia, y se levantan mas instancias del servicio. El `JMSXGroupID` (= trainer) mantiene **todos los avisos de un trainer en un solo consumidor y en orden**, asi que escalar no desordena un `ADD` y el `DELETE` que lo compensa. Verificado con 2 instancias reales (cada trainer lo atendio una sola) y con un test que, sin el grupo, falla |
+| **JSON para la serializacion** | `MappingJackson2MessageConverter` (Spring) en modo texto, con el `ObjectMapper` de Boot. El tipo viaja como identificador logico (`_type`) y el conversor **solo acepta ese**: Spring, ante un identificador desconocido, lo toma como un nombre de clase y la instancia (lo encontro `WorkloadMessageFuzzTest`) |
+| **ActiveMQ administrado por Spring, no por primitivas JMS** | `spring-boot-starter-activemq` autoconfigura la conexion (`spring.activemq.*`); el codigo de produccion usa solo `JmsTemplate`, `@JmsListener`, `DefaultJmsListenerContainerFactory` y `MessageConverter`. No abre conexiones, sesiones ni productores o consumidores a mano |
 
 ## Como `gym-crm` avisa al microservicio
 
-Cada vez que se **agrega** un training (`POST /api/trainings`) o se **borra** (la unica forma es borrar su
-trainee, que arrastra en cascada todos sus trainings: `DELETE /api/trainees/{username}`), `gym-crm` manda un
-aviso `POST /api/trainer-workloads` (`ADD` o `DELETE`) a `trainer-workload-service`. Un trainee con N trainings
-manda N avisos `DELETE`.
+Cada vez que se **agrega** un training (`POST /api/trainings`) o se **borra** (la unica forma es borrar su trainee, que
+arrastra en cascada todos sus trainings: `DELETE /api/trainees/{username}`), `gym-crm` publica un aviso (`ADD` o `DELETE`)
+en la cola. Un trainee con N trainings publica N avisos `DELETE`.
 
-```
-gym-crm  --->  Eureka: "donde esta trainer-workload-service?"   (load balancer del lado del cliente)
-   |
-   +-- POST http://<instancia>/api/trainer-workloads
-        Authorization: Bearer <JWT de servicio>      X-Transaction-Id: <mismo id que el request original>
-        protegido por un CIRCUIT BREAKER, con timeout de conexion (1 s) y de lectura (3 s)
-```
-
-**Modo estricto.** El aviso va *dentro* de la transaccion de `gym-crm`: el cambio y el aviso se confirman juntos o
-ninguno. Si el microservicio no confirma, la operacion se **revierte** y el cliente recibe un error que dice que la
-operacion no se realizo:
+**Modo estricto, ahora contra el broker.** El aviso se publica *dentro* de la transaccion de `gym-crm` y se espera la
+**confirmacion del broker** de que lo guardo (no la del microservicio, que lo procesa despues): el cambio y el aviso se
+confirman juntos o ninguno. Si el broker no confirma, la operacion se **revierte** y el cliente recibe un error que dice
+que la operacion no se realizo. Que se sabe del aviso depende de **hasta donde llego el envio**:
 
 | Situacion | Respuesta | Que se sabe del aviso |
 |---|---|---|
-| Servicio caido, sin instancias en Eureka, circuito abierto, o contesta 503 | **503** | no llego: nada que deshacer |
-| Se envio pero no respondio a tiempo (timeout) o se corto la conexion | **504** | **desconocido**: puede haberse aplicado |
-| Respondio con otro error (token rechazado, 5xx) | **502** | respondio con error |
+| Fallo antes de enviar (el broker esta caido, no contesta al conectarse, o no tiene recursos) | **503** | no se publico: nada que deshacer |
+| El envio empezo pero el broker no confirmo a tiempo, o se corto la conexion | **504** | **desconocido**: puede haber quedado en la cola |
+| El broker rechazo las credenciales, o el aviso no se pudo convertir a JSON | **502** | no se publico |
 
-- **Circuit breaker (Resilience4j).** Mira las ultimas 10 llamadas; con al menos 5 y mas de 50 % de fallas, se abre y
-  las llamadas siguientes fallan **al instante** (sin esperar el timeout) durante 10 s; luego deja pasar 3 de
-  prueba y, si salen bien, se cierra. Cuentan como falla: no disponible, timeout y 5xx. Un 4xx **no** cuenta (el
-  servicio esta vivo; el problema es del aviso o del token). Estado y llamadas se publican en
-  `/actuator/prometheus` (`resilience4j_circuitbreaker_*`). Todo es configurable (`gymcrm.integration.workload.*`).
-- **Compensacion.** Borrar un trainee con 3 trainings manda 3 avisos; si falla el 3ro, los 2 primeros ya se aplicaron
-  en el microservicio mientras la base hace rollback. Se les manda el aviso **inverso** (un `DELETE` entregado se
-  deshace con un `ADD`). Tambien se compensa si el rollback llega despues (p. ej. falla el commit).
-- **Sin reintentos automaticos, a proposito.** El `POST` no es idempotente: si un timeout se reintentara y el primer
-  intento si se habia aplicado, las horas se contarian dos veces. Por la misma razon, un aviso que dio *timeout* **no**
-  se compensa a ciegas (podria restar horas que nunca se sumaron): queda como `ERROR` en el log
-  (`RESULTADO DESCONOCIDO`) para revisarlo.
-- **El `transactionId`** de cada request de `gym-crm` viaja al microservicio en la cabecera `X-Transaction-Id`.
+- **Sin esperar al microservicio.** `gym-crm` ya no depende de que `trainer-workload-service` este vivo: con el
+  microservicio caido, agregar un training y borrar un trainee siguen funcionando, y los avisos se acumulan en la cola
+  (en disco) hasta que el microservicio vuelve. Lo que si hace falta es el *broker*.
+- **Timeouts.** Una sola propiedad (`gymcrm.integration.workload.send-timeout`: 3 s, y 5 s / 3 s / 2 s en dev / stg / prod)
+  acota todas las esperas al broker: la confirmacion de cada envio, y tambien abrir la conexion y completar el saludo del
+  protocolo (se agregan como `connectionTimeout` y `negotiateTimeout` a una URL `tcp://`; una `failover:(...)` se ajusta en
+  la propia URL). Sin esto, un broker colgado colgaria cada request.
+- **Compensacion.** Borrar un trainee con 3 trainings publica 3 avisos; si falla el 3ro, los 2 primeros ya estan en la
+  cola mientras la base hace rollback. Se publica el aviso **inverso** de cada uno (un `DELETE` publicado se deshace con un
+  `ADD`). Viajan con el mismo grupo (el trainer), asi que el consumidor los procesa en ese orden. Tambien se compensa si el
+  rollback llega despues (p. ej. falla el commit).
+- **Sin reintentos automaticos al publicar, a proposito.** Si el broker no confirmo a tiempo, reenviar podria duplicar un
+  aviso que si llego. Por la misma razon, un aviso sin confirmacion (504) **no** se compensa a ciegas (podria restar horas
+  que nunca se sumaron): queda como `ERROR` en el log (`RESULTADO DESCONOCIDO`) para revisarlo.
+- **Reconexion.** Si el broker se cae y vuelve, `gym-crm` se reconecta solo, sin reiniciarse.
+- **`/actuator/health`** incluye al broker (`jms`): con el broker caido da 503. Con la integracion apagada
+  (`gymcrm.integration.workload.enabled=false`) ese indicador tambien se apaga.
 
-## Seguridad entre servicios (JWT)
+## Como el microservicio consume los avisos
 
-`gym-crm` se autentica ante `trainer-workload-service` con un token **Bearer JWT propio**, no con el del
-usuario: el token de un trainee no tiene permisos sobre el microservicio y, en el borrado en cascada de un
-trainee, ni siquiera hay un usuario cuyo token reutilizar.
+```
+cola trainer-workload.updates --> contenedor (N consumidores, sesion transaccional)
+        |
+        v   WorkloadMessageConverter: lee el JSON y lo VALIDA
+   +----+-------------------------------------+
+   | valido                                    | invalido (JSON roto, sin tipo, falta informacion requerida)
+   v                                           v
+ aplica el aviso + marca el JMSMessageID     DeadLetterPublisher --> DLQ.trainer-workload.updates
+ (en UNA transaccion de base)                  (cuerpo original + dlqReason, dlqOriginalQueue, dlqOriginalMessageId)
+   |
+   +-- falla pasajera --> rollback --> el broker reentrega (espera creciente) --> agotados los reintentos: misma DLQ
+```
 
-| Claim | Valor | Para que sirve |
-|---|---|---|
-| `iss` | `gym-crm` | quien lo emite; el microservicio exige este valor |
-| `sub` | `gym-crm` | quien llama (aparece en los logs de acceso denegado) |
-| `aud` | `trainer-workload-service` | a quien va dirigido; un token valido emitido para otro destinatario se rechaza |
-| `scope` | `workload:write` | permiso: registrar avisos (`POST`). Consultar (`GET`) pide `workload:read` |
-| `exp` | emision + 2 minutos | vigencia corta; se emite uno nuevo por llamada, sin guardar estado |
-| `jti` | UUID | identifica cada token |
+- **Un mensaje invalido es un resultado, no una excepcion.** El conversor devuelve `Valid` o `Invalid(cuerpo, motivo)`;
+  Spring JMS no tiene un manejador de errores que pueda descartar un mensaje (eso es de Rabbit y Kafka), y lanzar haria
+  que el broker reintente algo que nunca se va a poder leer. El motivo nombra los campos o el error de formato, nunca los
+  valores, y no tiene saltos de linea.
+- **Idempotencia.** ActiveMQ entrega *al menos una vez*. La tabla `processed_messages` guarda el `JMSMessageID` en la misma
+  transaccion que el cambio de horas: "tiene marca" significa exactamente "ya se aplico".
+- **Revisar la DLQ.** En la consola de ActiveMQ o con cualquier cliente JMS: cada mensaje conserva su cuerpo original (para
+  corregirlo y reenviarlo a `trainer-workload.updates`) y las propiedades `dlqReason` (invalidos) o
+  `dlqDeliveryFailureCause` (reintentos agotados; la causa real esta en el log del servicio).
+- **Arrancar antes que el broker.** El contenedor reintenta la conexion cada 5 s: el servicio arranca y se conecta solo.
 
-- **Firma HS256** con un secreto compartido. El microservicio rechaza `alg=none`, cualquier otro algoritmo,
-  tokens sin `exp` o sin `sub`, de otro emisor, de otro destinatario o sin el scope que pide la operacion
-  (401 si el token no vale, 403 si vale pero le falta el scope; siempre con un `ProblemDetail` JSON y la
-  cabecera `WWW-Authenticate: Bearer`). Un token en la URL (`?access_token=`) no se acepta.
-- **Publico** en el microservicio: solo `/actuator/health`, `/actuator/info` y la documentacion Swagger.
-- **El secreto nunca esta en el repo.** Se define con la variable de entorno `SERVICE_JWT_SECRET` (minimo 32
-  caracteres, **identica en los dos servicios**) y es distinta de `JWT_SECRET`, con la que `gym-crm` firma los
-  tokens de los usuarios: el microservicio nunca conoce el de los usuarios. Si falta, el servicio no arranca.
+## Perfiles y entornos
+
+Cada servicio que habla con el broker tiene `application-{local,dev,stg,prod}.properties`; el perfil por defecto es `local`
+(`--spring.profiles.active=prod` para elegir otro). Las credenciales **nunca** estan en el repo: salen de variables de
+entorno, y si falta una obligatoria, el servicio **no arranca** y el mensaje la nombra (`RequiredSettingsValidator`).
+
+| | `local` (por defecto) | `dev` | `stg` | `prod` |
+|---|---|---|---|---|
+| Broker (`BROKER_URL`) | `tcp://localhost:61616` | igual, por defecto | **obligatoria** | **obligatoria** |
+| Password (`BROKER_PASSWORD`) | obligatorio | obligatorio | obligatorio | obligatorio |
+| Usuario (`BROKER_USERNAME`) | `gymcrm` por defecto | igual | igual | igual |
+| gym-crm: timeout de envio | 3 s | 5 s | 3 s | 2 s |
+| Microservicio: consumidores por instancia | 2 | 2 | 3 | 5 |
+| Microservicio: prefetch | 5 | 5 | 5 | 10 |
+| Microservicio: reintentos antes de la DLQ | 3 (0,5 s, x2, tope 10 s) | 2 (0,3 s) | 3 | 5 (tope 30 s) |
+
+- Con mas de un broker, `BROKER_URL` usa el transporte `failover`:
+  `failover:(tcp://broker1:61616,tcp://broker2:61616)?timeout=3000`.
+- El broker (`message-broker`) se configura por variables: `BROKER_PASSWORD` (obligatoria), `BROKER_USERNAME`,
+  `BROKER_PORT`, `BROKER_BIND_HOST` (por defecto `localhost`: para aceptar otras maquinas, `0.0.0.0`) y `BROKER_DATA_DIR`
+  (carpeta de los mensajes en disco, `activemq-data/` por defecto, ignorada por git).
+- Los perfiles de gym-crm para la base de datos y los JWT de usuarios estan en [su README](gym-crm/README.md#perfiles-y-entornos).
+
+## Seguridad
+
+- **Broker:** autenticacion obligatoria (sin acceso anonimo), un usuario de aplicacion, escucha solo en `localhost` por
+  defecto y rechaza mensajes de mas de 1 MB. El password nunca se loguea: el `toString` de su configuracion lo enmascara.
+- **API de consulta del microservicio:** token **Bearer JWT de servicio** HS256 con `iss=gym-crm`, `aud=trainer-workload-service`,
+  `exp`, `sub` y `scope=workload:read` (hoy lo fabrica `scripts/service-token.sh`: `gym-crm` ya no llama por HTTP). Rechaza
+  `alg=none`, otros algoritmos, tokens sin `exp` o sin `sub`, de otro emisor o destinatario o sin el scope: `401` si el token
+  no vale, `403` si vale pero falta el scope, siempre con un `ProblemDetail` y `WWW-Authenticate: Bearer`. Un token en la URL
+  (`?access_token=`) no se acepta. Publico: solo `/actuator/health`, `/actuator/info` y Swagger.
+- **El secreto de servicio** (`SERVICE_JWT_SECRET`, minimo 32 caracteres) es distinto de `JWT_SECRET` (los tokens de usuarios
+  de gym-crm), y solo lo conoce el microservicio. Si falta, el servicio no arranca.
 
 ## Logging y trazabilidad (dos niveles)
 
-- **Nivel transaccion** (un `INFO` por request, en cada servicio): que endpoint se llamo, que request llego y con que
-  status y cuerpo respondio (200 o el error con su mensaje). Lo hace `RequestResponseLoggingFilter`, que corre antes
-  que Spring Security: tambien deja constancia de los 401 y 403. No loguea cabeceras (el token `Authorization` no
-  llega nunca al log), enmascara campos y parametros sensibles (`password`, `token`, `access_token`, `secret`) y
-  falla *cerrado*: un cuerpo que no es JSON valido no se escribe.
-- **Nivel operacion** (dentro del request): lo que hace cada capa: el training que se creo, el aviso entregado, el
-  workload actualizado, un `DELETE` de mas, una compensacion, una transicion del circuito. Niveles: `DEBUG` detalle,
-  `INFO` eventos de negocio, `WARN` rechazos y desfases recuperables, `ERROR` solo lo que pide intervencion manual.
-- **`transactionId`.** `gym-crm` genera uno por request (`TransactionIdFilter`), lo pone en el MDC (aparece solo en
-  *todas* las lineas del hilo, `[txId=...]`), lo devuelve en la cabecera `X-Transaction-Id` y en el cuerpo de todo
-  error (`transactionId`), y **lo manda al microservicio en esa misma cabecera**. El microservicio lo **adopta** en
-  vez de generar otro, asi que una operacion se sigue en los dos logs con un solo `grep`:
+- **Nivel transaccion** (un `INFO` por request HTTP, en cada servicio): que endpoint se llamo y con que status y cuerpo
+  respondio. Lo hace `RequestResponseLoggingFilter`, que corre antes que Spring Security: tambien deja constancia de los
+  401 y 403. No loguea cabeceras (el token `Authorization` no llega nunca al log), enmascara campos y parametros sensibles
+  (`password`, `token`, `access_token`, `secret`) y falla *cerrado*: un cuerpo que no es JSON valido no se escribe.
+- **Nivel operacion** (dentro del request o del mensaje): lo que hace cada capa: el training que se creo, el aviso
+  publicado, el aviso recibido, el workload actualizado, un mensaje enviado a la DLQ, una compensacion. Niveles: `DEBUG`
+  detalle, `INFO` eventos de negocio, `WARN` rechazos y desfases recuperables, `ERROR` solo lo que pide intervencion manual.
+- **`transactionId`.** `gym-crm` genera uno por request, lo pone en el MDC (aparece solo en *todas* las lineas del hilo,
+  `[txId=...]`) y lo devuelve en la cabecera `X-Transaction-Id` y en el cuerpo de todo error. Ahora viaja al microservicio
+  **como propiedad del mensaje**, y el consumidor lo adopta mientras procesa el aviso, asi que una operacion se sigue en los
+  dos logs con un solo `grep`:
 
 ```bash
 grep "38923a7e-9638-486b-9b56-aadaf3d68e1a" gym-crm.log trainer-workload.log
 ```
 
-  Como el valor entrante termina escrito en los logs, el microservicio solo lo acepta si parece un identificador
-  (letras, numeros y guiones, de 8 a 64 caracteres); cualquier otra cosa (por ejemplo saltos de linea para falsificar
-  lineas de log) se descarta y se genera uno propio. La URI y el query string tambien se sanean antes de loguearse.
+  Como el valor viene de afuera y termina escrito en los logs, solo se acepta si parece un identificador (letras, numeros y
+  guiones, de 8 a 64 caracteres); cualquier otra cosa (p. ej. saltos de linea para falsificar lineas de log) se descarta y
+  se genera uno propio. El motivo con el que un mensaje invalido llega a la DLQ tampoco cita el contenido recibido.
 
-## Manejo de errores: ninguna entrada del cliente termina en un 500
+## Manejo de errores: ninguna entrada hostil termina en un error sin destino
 
-Cada error sale como `ProblemDetail` (RFC 9457) con su `transactionId`. Un 500 queda **solo** como ultima red para
-un bug que no previmos (con un mensaje fijo, sin detalles internos; el detalle va al log). Las entradas malas se
-rechazan antes con su codigo: `400` (campo faltante o invalido, elemento nulo en una lista, texto mas largo que su
-columna, JSON roto, accion o fecha invalidas, caracteres no permitidos), `401`, `403`, `404`, `405`, `409` (dos
-operaciones simultaneas sobre lo mismo: la que pierde la carrera, p. ej. dos `DELETE` del mismo trainee, o una
-restriccion de la base), `415`, `429`, `503` (la base de datos no responde) y, para la integracion, `502`, `503` y `504`.
-
-Esto no se afirma, se **prueba**: `NoServerErrorsFuzzTest`, en cada servicio, combina cada campo de cada request con
-~25 valores hostiles (nulos, tipos incorrectos, desbordes, fechas imposibles, inyecciones, cadenas de 50.000
-caracteres), mas JSON roto, rutas y filtros raros, todos los metodos HTTP, tipos de contenido incorrectos y cabeceras
-mal formadas, cabeceras `Accept` raras, URLs deformes y operaciones **simultaneas**, y exige que **ninguna** respuesta
-sea 5xx. Encontro cuatro 500 reales, todos corregidos y fijados como tests de regresion: (1) textos mas largos que la
-columna de la base (`firstName`, `address`, `trainingName`...); (2) una cabecera con salto de linea, que el firewall de
-Spring Security rechazaba tarde, ya dentro de MVC; (3) **un `NullPointerException`**: `{"trainersList":[null]}` llegaba al
-controller porque Bean Validation no valida elementos nulos de una lista (hoy `List<@NotNull ...>`); (4) dos `DELETE`
-simultaneos del mismo trainee, donde el que perdia la carrera recibia un error de bloqueo optimista. Lo que sigue siendo
-500 es solo un bug que no previmos, con mensaje fijo y sin detalles internos.
+- **API HTTP:** cada error sale como `ProblemDetail` (RFC 9457) con su `transactionId`. Un 500 queda solo como ultima red
+  para un bug que no previmos (mensaje fijo; el detalle va al log). `NoServerErrorsFuzzTest`, en cada servicio, bombardea la
+  API con valores hostiles, rutas y URLs deformes, todos los metodos y cabeceras mal formadas, y exige que **ninguna**
+  respuesta sea 5xx.
+- **Mensajes de la cola:** `WorkloadMessageFuzzTest` hace lo mismo con el conversor: cada campo del aviso con ~40 valores
+  hostiles (nulos, desbordes, fechas imposibles, inyecciones, textos de 100.000 caracteres), cuerpos rotos, tipos de mensaje
+  hostiles y mensajes que no son de texto. Exige que **ninguno** lance una excepcion: todo termina en `Valid` (se aplica) o
+  `Invalid` (va a la DLQ). Encontro un problema real: Spring toma un identificador de tipo que no conoce como el nombre de
+  una clase y la instancia; hoy el conversor solo acepta `workloadUpdate`.
 
 ## Swagger / OpenAPI
 
 | Servicio | UI | Contrato |
 |---|---|---|
 | `gym-crm` | `http://localhost:8080/swagger-ui.html` | `/v3/api-docs` |
-| `trainer-workload-service` | `http://localhost:8081/swagger-ui.html` | `/v3/api-docs` |
+| `trainer-workload-service` | `http://localhost:8081/swagger-ui.html` | `/v3/api-docs` (solo las dos consultas) |
 
-Cada operacion documenta sus codigos de respuesta reales, el esquema de seguridad Bearer (boton *Authorize*) y la
-cabecera `X-Transaction-Id` de entrada (microservicio) y de salida (los dos). Un test por servicio verifica el contrato.
+Cada operacion documenta sus codigos de respuesta reales (en gym-crm, tambien los 502/503/504 del broker), el esquema de
+seguridad Bearer (boton *Authorize*) y la cabecera `X-Transaction-Id`. Un test por servicio verifica el contrato.
 
 ## Pruebas
 
 ```bash
-mvn clean verify            # los 3 modulos: tests + chequeo de cobertura (>= 80 % de lineas) + jars
+mvn clean verify            # los 4 modulos: tests + chequeo de cobertura (>= 80 % de lineas) + jars
 mvn -pl gym-crm -am verify  # un solo modulo
 ```
 
 | Modulo | Tests | Cobertura de lineas |
 |---|---|---|
-| `gym-crm` | 590 | 98,6 % |
-| `trainer-workload-service` | 153 | 99,1 % |
+| `gym-crm` | 617 | 98,6 % |
+| `trainer-workload-service` | 241 | 98,6 % |
+| `message-broker` | 23 | 100 % |
 | `discovery-server` | 6 | 100 % |
 
 - **Capas:** unitarios (Mockito, sin Spring), de slice (`@WebMvcTest`, `@DataJpaTest`) y de integracion con el contexto
   completo y una base H2 real.
-- **La integracion se prueba con un servidor HTTP real, no con mocks:** `FakeWorkloadServer` (el servidor de la JDK)
-  permite provocar timeouts, conexiones cortadas o rechazadas y respuestas 5xx de verdad, y verificar el circuit
-  breaker, el rollback y la compensacion.
-- **Concurrencia:** dos avisos simultaneos del mismo trainer no pierden minutos (bloqueo de fila, y alta de trainer
-  nuevo con `persist` + un reintento). Se encontro un bug real con un estres de 24 hilos x 60 rondas; esta cubierto con
-  un test de regresion determinista.
-- **Independencia (FIRST):** el build se verifico con orden **aleatorio** de clases y metodos
-  (`-Dsurefire.runOrder=random -Djunit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random`).
-  Cada test usa datos propios (usernames unicos, bases H2 con nombre propio).
+- **La mensajeria se prueba con un broker ActiveMQ REAL dentro de la JVM** (`EmbeddedTestBroker`, con usuario y password; el del
+  microservicio con la misma politica de DLQ que `message-broker`), no con mocks de JMS: permite publicar de verdad, leer lo que llego a la cola,
+  hacer que el broker tarde (timeout de confirmacion), apagarlo (503) o dejar que un mensaje agote sus reintentos y aparezca
+  en la DLQ. Los tests de gym-crm verifican el rollback y la compensacion; los del microservicio, la DLQ, los reintentos, la
+  idempotencia y el orden por trainer con 3 consumidores.
+- **Mutaciones.** Los cambios mas delicados se probaron rompiendolos a proposito y comprobando que algun test falla:
+  la politica de DLQ y la autenticacion del broker, `JMSXGroupID`, la clasificacion 503/504, el chequeo de mensajes
+  repetidos, la sesion transaccional y el envio de invalidos a la DLQ.
+- **Concurrencia:** dos avisos simultaneos del mismo trainer no pierden minutos (bloqueo de fila, y alta de trainer nuevo con
+  `persist` + un reintento); la misma entrega repetida desde 8 hilos a la vez se aplica una sola vez.
+- **Independencia (FIRST):** cada test usa datos propios (usernames unicos, bases H2 con nombre propio, un broker en un
+  puerto libre).
 - **De punta a punta:** `scripts/verify-platform.sh` (ver arriba).
 
 ## Decisiones de diseno y limitaciones conocidas
 
-- **Monorepo, sin codigo compartido.** Cada servicio es independiente y se comunica solo por HTTP. El costo es un poco
-  de duplicacion deliberada de cosas transversales (filtro del `transactionId`, redactor de logs); el beneficio, que
-  ningun servicio queda acoplado a las clases de otro.
-- **Base en memoria con JPA (H2), no un mapa.** Cumple "in-memory DB" y deja el camino abierto a PostgreSQL cambiando
-  propiedades. Los datos **se pierden al reiniciar** el microservicio (es lo que pide el enunciado), y con varias
-  instancias cada una tendria su propia base: para escalar horizontalmente hay que pasar a una base compartida.
-- **Modo estricto** (el aviso va dentro de la transaccion): garantiza que gym-crm y el microservicio coinciden, a costa
-  de que **sin el microservicio no se pueden agregar trainings ni borrar trainees con trainings**. No hay transaccion
-  distribuida entre HTTP y una base, asi que quedan dos ventanas chicas, documentadas y logueadas: el resultado ambiguo
-  de un timeout, y que falle la propia compensacion. Ademas, la llamada HTTP ocurre con una conexion a la base tomada,
-  hasta el timeout de lectura (3 s); el circuit breaker limita ese costo cuando el servicio esta caido.
-- **Secreto simetrico (HS256) compartido** entre los dos servicios. Con RS256 el microservicio tendria solo la clave
-  publica y no podria emitir tokens. No se guardan los `jti` usados: la proteccion contra repeticion es la vigencia de 2
-  minutos. El TLS lo termina la infraestructura.
-- **El nombre y el estado (`isActive`) del trainer en el microservicio se actualizan solo cuando llega un aviso.** El
-  enunciado pide avisar al agregar o borrar un training, no al editar un trainer; si un trainer cambia su nombre o se
-  desactiva, el microservicio lo refleja en el proximo aviso de ese trainer, no antes.
-- **El dashboard de Eureka no tiene autenticacion** (el enunciado no lo pide; en una red real se protege).
-- **Propagacion de Eureka:** hasta ~1 minuto desde que un servicio arranca hasta que los demas lo ven (ver arriba).
-- Los servicios de este repo no tienen Dockerfile ni docker-compose: se ejecutan como jars.
+- **Monorepo, sin codigo compartido.** Cada servicio es independiente y se comunica solo por mensajes. El costo es un poco de
+  duplicacion deliberada de cosas transversales (filtro del `transactionId`, redactor de logs, el DTO del mensaje); el
+  beneficio, que ningun servicio queda acoplado a las clases de otro.
+- **El broker es ahora el punto del que depende `gym-crm`.** Sin el broker no se pueden agregar trainings ni borrar trainees
+  con trainings (503), a cambio de no depender del microservicio. Es un broker unico y, con persistencia en disco, un aviso ya
+  aceptado sobrevive a su reinicio; para alta disponibilidad hay que correr mas de uno (el transporte `failover` ya esta
+  soportado en `BROKER_URL`, pero el repo trae un solo broker).
+- **No es una transaccion distribuida** (no existe una entre un broker y una base). Quedan dos ventanas chicas, documentadas y
+  logueadas: el resultado ambiguo de un envio sin confirmacion (504), y que falle la propia compensacion. En el primer caso
+  puede quedar en la cola un aviso de un training que no existe (horas "fantasma" en el microservicio).
+- **El envio ocurre con una conexion a la base tomada.** Como el aviso se confirma dentro de la transaccion, cada publicacion
+  retiene la conexion hasta que el broker confirma (hasta `send-timeout`), y borrar un trainee con N trainings hace N
+  confirmaciones seguidas dentro de la misma transaccion. Con el broker sano son milisegundos; con un broker lento, el pool
+  de conexiones se agota antes que el tiempo: por eso el timeout es corto (2 s en prod) y es una propiedad por perfil.
+- **Cada instancia del microservicio tiene su propia base H2 en memoria** (decision de `Task_Microservices`). Los consumidores
+  escalan, y los grupos de mensajes mantienen a cada trainer en una sola instancia, pero los datos **no se comparten**: para
+  escalar de verdad hay que pasar a una base compartida (el modelo JPA ya lo permite cambiando propiedades). Los datos se
+  pierden al reiniciar el microservicio (lo pide el enunciado).
+- **`processed_messages` crece sin limite** (una fila por mensaje). Con una base en memoria lo acota la vida del proceso; con
+  una base persistente haria falta purgar las filas viejas (un mensaje solo se reentrega durante sus reintentos).
+- **Entrega *al menos una vez***, no *exactamente una*: la idempotencia por `JMSMessageID` la hace efectiva para las horas.
+  Un mensaje invalido se publica en la DLQ *antes* de confirmar el original, asi que, si el servicio cae justo en medio,
+  podria quedar duplicado en la DLQ (no se pierde).
+- **El nombre y el estado (`isActive`) del trainer en el microservicio se actualizan solo cuando llega un aviso**: el
+  enunciado pide avisar al agregar o borrar un training, no al editar un trainer.
+- **Sin TLS ni Docker.** El broker habla TCP plano en `localhost` por defecto; en una red real se protege (TLS o red privada).
+  La consola web de ActiveMQ no esta incluida: la DLQ se inspecciona con un cliente JMS. El dashboard de Eureka no tiene
+  autenticacion (el enunciado no lo pide).
+- **Eureka quedo como pieza informativa.** Los servicios siguen registrandose (lo entregado en `Task_Microservices`), pero
+  ninguna llamada depende de el.
+- **Explicaciones anteriores.** [`docs/explicacion-microservicios.html`](docs/explicacion-microservicios.html) describe la
+  integracion de `Task_Microservices` (HTTP + circuit breaker), que esta reemplazada por la de este README.
 
 ## Estructura del repositorio
 
 ```
-pom.xml                      POM padre: versiones (Spring Cloud, Resilience4j, jjwt, springdoc) y regla de cobertura
+pom.xml                      POM padre: versiones (Spring Cloud, jjwt, springdoc) y regla de cobertura
 scripts/
-  service-token.sh           fabrica un token de servicio para probar el microservicio a mano
-  verify-platform.sh         levanta los 3 servicios y verifica la plataforma completa
+  service-token.sh           fabrica un token de servicio para consultar el microservicio a mano
+  verify-platform.sh         levanta el broker, gym-crm y 2 microservicios y verifica la plataforma completa
+message-broker/              ActiveMQ embebido: BrokerConfig (auth, KahaDB, DLQ por cola), BrokerProperties
 discovery-server/            Eureka
-trainer-workload-service/    domain / repository / service / controller / dto / mapper / security / web.logging / config
-gym-crm/                     el servicio original + integration/workload (cliente, circuit breaker, notificador)
+trainer-workload-service/    domain / repository / service / controller (consulta) / dto / mapper / messaging / security / web.logging / config
+gym-crm/                     el servicio original + integration/workload (publicacion en la cola, notificador con compensacion)
 ```

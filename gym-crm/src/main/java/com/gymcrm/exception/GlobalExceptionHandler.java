@@ -94,30 +94,30 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     /**
-     * 503: el aviso a trainer-workload-service NO se entrego (servicio caido, sin instancias en Eureka,
-     * circuit breaker abierto). Como gym-crm es estricto, la operacion se revirtio entera.
+     * 503: el aviso para trainer-workload-service NO se publico porque el broker de mensajeria no esta disponible
+     * (conexion rechazada, host desconocido). Como gym-crm es estricto, la operacion se revirtio entera.
      */
     @ExceptionHandler(WorkloadUnavailableException.class)
     public ResponseEntity<ProblemDetail> handleWorkloadUnavailable(WorkloadUnavailableException ex) {
-        log.warn("Operacion revertida: trainer-workload-service no disponible ({})", ex.getMessage());
-        return respond(HttpStatus.SERVICE_UNAVAILABLE, "El servicio de horas de trainers (trainer-workload-service) "
-                + "no esta disponible. La operacion no se realizo; reintente mas tarde");
+        log.warn("Operacion revertida: broker de mensajeria no disponible ({})", ex.getMessage());
+        return respond(HttpStatus.SERVICE_UNAVAILABLE, "El broker de mensajeria (ActiveMQ) con el que se avisa al servicio "
+                + "de horas de trainers no esta disponible. La operacion no se realizo; reintente mas tarde");
     }
 
-    /** 504: el aviso se envio pero no hubo respuesta a tiempo. La operacion se revirtio; el resultado remoto es incierto. */
+    /** 504: el aviso se envio pero el broker no confirmo a tiempo. La operacion se revirtio; el resultado en la cola es incierto. */
     @ExceptionHandler(WorkloadTimeoutException.class)
     public ResponseEntity<ProblemDetail> handleWorkloadTimeout(WorkloadTimeoutException ex) {
-        log.warn("Operacion revertida: timeout hablando con trainer-workload-service ({})", ex.getMessage());
-        return respond(HttpStatus.GATEWAY_TIMEOUT, "El servicio de horas de trainers (trainer-workload-service) no "
-                + "respondio a tiempo. La operacion no se realizo; reintente mas tarde");
+        log.warn("Operacion revertida: el broker de mensajeria no confirmo a tiempo ({})", ex.getMessage());
+        return respond(HttpStatus.GATEWAY_TIMEOUT, "El broker de mensajeria (ActiveMQ) no confirmo a tiempo el aviso "
+                + "al servicio de horas de trainers. La operacion no se realizo; reintente mas tarde");
     }
 
-    /** 502: el microservicio respondio con un error (no una caida): token rechazado, aviso invalido o fallo interno de el. */
+    /** 502: el broker rechazo el aviso (no es una caida): credenciales de gym-crm invalidas o aviso que no se pudo armar. */
     @ExceptionHandler(WorkloadRejectedException.class)
     public ResponseEntity<ProblemDetail> handleWorkloadRejected(WorkloadRejectedException ex) {
-        log.error("Operacion revertida: trainer-workload-service rechazo el aviso con HTTP {}", ex.remoteStatus());
-        return respond(HttpStatus.BAD_GATEWAY, "El servicio de horas de trainers (trainer-workload-service) "
-                + "rechazo el aviso (HTTP " + ex.remoteStatus() + "). La operacion no se realizo");
+        log.error("Operacion revertida: el broker de mensajeria rechazo el aviso ({})", ex.getMessage());
+        return respond(HttpStatus.BAD_GATEWAY, "El broker de mensajeria (ActiveMQ) rechazo el aviso al servicio de "
+                + "horas de trainers. La operacion no se realizo");
     }
 
     /**
@@ -172,22 +172,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(ex, pd, headers, HttpStatus.BAD_REQUEST, request);
     }
 
-    /** Punto unico donde toda respuesta de error (propia o de la clase base) recibe el transactionId. */
+    /**
+     * Punto unico donde toda respuesta de error (propia o de la clase base) recibe el transactionId. Se agrega sobre la
+     * respuesta que ARMA la clase base: en varios errores (metodo o tipo de contenido no soportado, parametro invalido...)
+     * esa clase llega aca con el cuerpo en null y lo crea recien en su implementacion, asi que mirar solo el cuerpo
+     * recibido dejaba esas respuestas sin id.
+     */
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
             HttpStatusCode statusCode, WebRequest request) {
-        if (body instanceof ProblemDetail problemDetail) {
-            ProblemDetails.withTransactionId(problemDetail);
-        }
+        ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        ProblemDetail problemDetail = response != null && response.getBody() instanceof ProblemDetail found
+                ? ProblemDetails.withTransactionId(found) : null;
         if (statusCode.is5xxServerError()) {
             log.error("Error de Spring MVC sin mapear especificamente", ex);
         } else {
             // Nunca ex.getMessage(): en errores de parseo/binding incluye fragmentos del cuerpo o
             // "rejected value", y ahi puede viajar un password. El detalle del ProblemDetail es generico.
-            String detail = body instanceof ProblemDetail problemDetail ? problemDetail.getDetail() : null;
-            log.warn("Request rechazado ({}): {} [{}]", statusCode.value(), detail, ex.getClass().getSimpleName());
+            log.warn("Request rechazado ({}): {} [{}]", statusCode.value(),
+                    problemDetail == null ? null : problemDetail.getDetail(), ex.getClass().getSimpleName());
         }
-        return super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        return response;
     }
 
     private ResponseEntity<ProblemDetail> respond(HttpStatus status, String message) {

@@ -26,14 +26,15 @@ import java.time.Instant;
 
 /**
  * Seguridad del microservicio (Task_Microservices, punto 7): todos los endpoints de negocio exigen un
- * JWT Bearer firmado por gym-crm. Sin sesion, sin formulario, sin cookies: cada request se autentica
+ * JWT Bearer firmado con el secreto compartido de servicio (hoy los fabrica a mano scripts/service-token.sh; gym-crm ya
+ * no llama a este servicio por HTTP, le avisa por una cola de ActiveMQ). Sin sesion, sin formulario, sin cookies: cada request se autentica
  * sola con su token.
  *
  * <ul>
  *   <li><b>Autenticacion</b>: el Resource Server de Spring lee {@code Authorization: Bearer ...} y valida
  *       con el {@link JwtDecoder} de {@link #jwtDecoder}.</li>
- *   <li><b>Autorizacion</b>: por scope. Registrar avisos pide {@code workload:write}; consultar, {@code
- *       workload:read}. Un token valido sin el scope recibe 403.</li>
+ *   <li><b>Autorizacion</b>: por scope. Consultar horas pide {@code workload:read}. Un token valido sin ese scope
+ *       recibe 403.</li>
  *   <li><b>Publico</b>: solo lo que no es negocio: la documentacion Swagger (para poder abrir la UI y
  *       usar su boton "Authorize") y los health/info de Actuator (los chequea Eureka y los orquestadores).
  *       Cualquier otra ruta, exista o no, pide token.</li>
@@ -67,8 +68,6 @@ public class SecurityConfig {
                         .requestMatchers(PUBLIC_DOCUMENTATION).permitAll()
                         // El forward interno a /error (Servlet) tiene que conservar el status real.
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers(HttpMethod.POST, WORKLOADS_PATH)
-                        .hasAuthority(WorkloadScopes.WRITE_AUTHORITY)
                         .requestMatchers(HttpMethod.GET, WORKLOADS_PATH + "/**")
                         .hasAuthority(WorkloadScopes.READ_AUTHORITY)
                         .anyRequest().authenticated())
@@ -109,7 +108,7 @@ public class SecurityConfig {
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException("Falta el secreto de los tokens de servicio: definir la variable de "
                     + "entorno SERVICE_JWT_SECRET (gymcrm.workload.security.jwt.secret), de al menos "
-                    + MIN_SECRET_BYTES + " caracteres. Tiene que ser el mismo que usa gym-crm");
+                    + MIN_SECRET_BYTES + " caracteres. Quien fabrique tokens (scripts/service-token.sh) tiene que usar el mismo");
         }
         byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
         if (bytes.length < MIN_SECRET_BYTES) {

@@ -159,28 +159,34 @@
             <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
         </dependency>
 
-        <!-- Load balancer del lado del cliente: traduce "http://trainer-workload-service" en la direccion
-             de una instancia que Eureka tiene registrada. Ya llega transitivo por el cliente Eureka; se
-             declara aca porque el codigo de la integracion depende de el directamente. -->
+        <!-- LA dependencia de este modulo (Task_Messaging): Spring JMS (JmsTemplate) + el cliente de ActiveMQ
+             Classic. Boot autoconfigura el ConnectionFactory a partir de spring.activemq.* y lo envuelve en un
+             CachingConnectionFactory (reutiliza conexion y sesiones). gym-crm solo PUBLICA avisos en una cola; el
+             que los consume es trainer-workload-service. Reemplaza a la llamada HTTP (RestClient + circuit breaker
+             + load balancer + token de servicio) que se usaba en Task_Microservices. -->
         <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
-        </dependency>
-
-        <!-- Circuit breaker (Task_Microservices, punto 6) y sus metricas en Micrometer/Prometheus. -->
-        <dependency>
-            <groupId>io.github.resilience4j</groupId>
-            <artifactId>resilience4j-circuitbreaker</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.github.resilience4j</groupId>
-            <artifactId>resilience4j-micrometer</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-activemq</artifactId>
         </dependency>
 
         <!-- Utilidades de test de Spring Security (authentication(...), csrf()) para MockMvc. -->
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Broker ActiveMQ REAL dentro de la JVM del test (puerto libre, sin disco): los tests de la
+             integracion publican de verdad y leen lo que llego a la cola, sin mocks de JMS. El jaas es el que
+             necesita su plugin de usuario y password. Solo test: en ejecucion el broker es el modulo message-broker. -->
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-broker</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-jaas</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

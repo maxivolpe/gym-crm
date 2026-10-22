@@ -11,10 +11,11 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 
 /**
- * Aviso que manda gym-crm cada vez que se agenda (ADD) o se cancela (DELETE) un training de un
- * trainer. Mismas convenciones que gym-crm: {@code Boolean} con {@code @NotNull} para detectar un
- * {@code isActive} ausente, y {@code int} con {@code @Positive} (un campo ausente llega como 0 y se
- * rechaza igual).
+ * Aviso que gym-crm publica en la cola cada vez que se agenda (ADD) o se cancela (DELETE) un training de un
+ * trainer: es el contenido (JSON) del mensaje que consume {@code WorkloadMessageListener}.
+ *
+ * <p>Mismas convenciones que gym-crm: {@code Boolean} con {@code @NotNull} para detectar un {@code isActive}
+ * ausente, y {@code int} con {@code @Positive} (un campo ausente llega como 0 y se rechaza igual).</p>
  */
 @Schema(description = "Aviso de que un training de un trainer se agendo (ADD) o se cancelo (DELETE)")
 public record WorkloadUpdateRequest(
