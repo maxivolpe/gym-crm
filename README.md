@@ -349,8 +349,9 @@ mvn -pl gym-crm -am verify  # un solo modulo
   autenticacion (el enunciado no lo pide).
 - **Eureka quedo como pieza informativa.** Los servicios siguen registrandose (lo entregado en `Task_Microservices`), pero
   ninguna llamada depende de el.
-- **Explicaciones anteriores.** [`docs/explicacion-microservicios.html`](docs/explicacion-microservicios.html) describe la
-  integracion de `Task_Microservices` (HTTP + circuit breaker), que esta reemplazada por la de este README.
+- **Explicaciones.** [`docs/explicacion-mensajeria.html`](docs/explicacion-mensajeria.html) explica esta tarea paso a paso.
+  [`docs/explicacion-microservicios.html`](docs/explicacion-microservicios.html) describe la integracion de
+  `Task_Microservices` (HTTP + circuit breaker), que esta reemplazada por la de este README.
 
 ## Estructura del repositorio
 

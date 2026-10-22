@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task_Messaging — Qué hice, paso a paso</title>
+<meta name="description" content="Explicación de lo que se construyó en la tarea de mensajería del Gym CRM: ActiveMQ en lugar de HTTP entre gym-crm y trainer-workload-service, cola de mensajes muertos, reintentos, idempotencia, escalado y perfiles por entorno.">
+<style>
+/* ===== Tokens (claro por defecto; oscuro por preferencia del sistema o por el botón) ===== */
+:root {
+  --bg: #f6f7fb; --surface: #ffffff; --surface-2: #eef1f7; --text: #1c2433; --muted: #5b6577; --border: #dde2ec;
+  --accent: #0f766e; --accent-soft: #d9f2ee; --accent-ink: #0b4f4a; --link: #0b5fb0;
+  --code-bg: #111a2e; --code-text: #e6edf7;
+  --c-concept-bg: #e8f1fe; --c-concept-bd: #7aa7e8; --c-concept-ink: #1b4a8a;
+  --c-ok-bg: #e6f6ea; --c-ok-bd: #6fbf86; --c-ok-ink: #17623a;
+  --c-warn-bg: #fff3dc; --c-warn-bd: #e5a93d; --c-warn-ink: #7a4b00;
+  --c-bad-bg: #fde8e6; --c-bad-bd: #e08277; --c-bad-ink: #8a2a1f;
+  --shadow: 0 1px 2px rgba(20,30,50,.06), 0 6px 20px rgba(20,30,50,.05);
+  --radius: 12px; --sidebar-w: 280px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+    --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+    --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+    --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+    --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+    --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+  --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+  --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+  --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+  --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+  --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+}
+
+/* ===== Base ===== */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 17px; line-height: 1.65; }
+a { color: var(--link); }
+h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 .5em; letter-spacing: -.01em; }
+h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); margin-top: 0; }
+h2 { font-size: clamp(1.45rem, 3.6vw, 1.85rem); padding-top: .4em; }
+h3 { font-size: 1.2rem; }
+h4 { font-size: 1.02rem; color: var(--accent-ink); margin: 1.1em 0 .3em; text-transform: uppercase; letter-spacing: .04em; }
+p { margin: .7em 0; }
+ul, ol { padding-left: 1.3em; }
+li { margin: .3em 0; }
+code { font-family: var(--mono); font-size: .88em; background: var(--surface-2); border: 1px solid var(--border); padding: .08em .35em; border-radius: 6px; word-break: break-word; }
+.muted { color: var(--muted); }
+.small { font-size: .9rem; }
+section { margin-bottom: 3.2rem; }
+
+/* ===== Layout ===== */
+.progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--accent); z-index: 60; }
+.topbar { position: fixed; inset: 0 0 auto 0; height: 56px; display: none; align-items: center; gap: 12px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 40; }
+.topbar-title { font-weight: 650; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 10px; width: 40px; height: 40px; font-size: 1.1rem; cursor: pointer; line-height: 1; }
+.icon-btn:hover { background: var(--surface-2); }
+.toc { position: fixed; top: 0; left: 0; bottom: 0; width: var(--sidebar-w); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); padding: 22px 16px 28px; z-index: 50; }
+.brand { font-weight: 800; font-size: 1.1rem; display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.brand-badge { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 1rem; }
+.toc .sub { color: var(--muted); font-size: .85rem; margin: 0 0 14px; }
+.toc ol { list-style: none; padding: 0; margin: 0; }
+.toc li { margin: 2px 0; }
+.toc a { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 9px; color: var(--text); text-decoration: none; font-size: .94rem; line-height: 1.3; }
+.toc a:hover { background: var(--surface-2); }
+.toc a.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 650; }
+.toc .n { font-family: var(--mono); font-size: .78rem; color: var(--muted); min-width: 1.7em; }
+.toc a.active .n { color: var(--accent-ink); }
+.toc .tools { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 7px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+.scrim { display: none; position: fixed; inset: 0; background: rgba(8,12,24,.55); z-index: 45; }
+main { margin-left: var(--sidebar-w); padding: 40px 28px 90px; }
+.wrap { max-width: 880px; margin: 0 auto; }
+@media (max-width: 980px) {
+  .topbar { display: flex; }
+  .toc { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow); }
+  body.nav-open .toc { transform: none; }
+  body.nav-open .scrim { display: block; }
+  main { margin-left: 0; padding: 76px 16px 70px; }
+  body { font-size: 16.5px; }
+}
+
+/* ===== Componentes ===== */
+.hero { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 28px 26px; box-shadow: var(--shadow); }
+.kicker { color: var(--accent-ink); background: var(--accent-soft); display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 650; letter-spacing: .03em; margin-bottom: 12px; }
+.lead { font-size: 1.1rem; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 20px; }
+.stat { background: var(--surface-2); border-radius: 12px; padding: 14px 14px 12px; }
+.stat b { display: block; font-size: 1.7rem; line-height: 1.1; color: var(--accent-ink); }
+.stat span { font-size: .85rem; color: var(--muted); }
+.callout { border: 1px solid; border-left-width: 5px; border-radius: 10px; padding: 12px 16px; margin: 1.1em 0; }
+.callout > :first-child { margin-top: 0; } .callout > :last-child { margin-bottom: 0; }
+.callout .ttl { font-weight: 700; display: block; margin-bottom: 2px; }
+.callout.concept { background: var(--c-concept-bg); border-color: var(--c-concept-bd); color: var(--c-concept-ink); }
+.callout.ok { background: var(--c-ok-bg); border-color: var(--c-ok-bd); color: var(--c-ok-ink); }
+.callout.warn { background: var(--c-warn-bg); border-color: var(--c-warn-bd); color: var(--c-warn-ink); }
+.callout.bad { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+.callout code { color: inherit; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); margin: 1em 0; }
+.card h3, .card h4 { margin-top: 0; }
+.tablewrap { overflow-x: auto; margin: 1em 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: .94rem; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 650; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td code { white-space: nowrap; }
+.pill { display: inline-block; font-family: var(--mono); font-size: .8rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid; }
+.pill.g { color: var(--c-ok-ink); background: var(--c-ok-bg); border-color: var(--c-ok-bd); }
+.pill.y { color: var(--c-warn-ink); background: var(--c-warn-bg); border-color: var(--c-warn-bd); }
+.pill.r { color: var(--c-bad-ink); background: var(--c-bad-bg); border-color: var(--c-bad-bd); }
+.pill.b { color: var(--c-concept-ink); background: var(--c-concept-bg); border-color: var(--c-concept-bd); }
+.code { position: relative; margin: 1em 0; }
+.code pre { margin: 0; background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: .85rem; line-height: 1.55; }
+.code .copy { position: absolute; top: 8px; right: 8px; background: rgba(255,255,255,.1); color: #cfd8e8; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; font-size: .75rem; padding: 3px 9px; cursor: pointer; }
+.code .copy:hover { background: rgba(255,255,255,.2); }
+.c { color: #7d8aa3; }
+
+/* Etapas */
+.stage { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px 14px; margin: 18px 0; box-shadow: var(--shadow); }
+.stage-head { display: flex; align-items: center; gap: 14px; }
+.stage-head h3 { margin: 0; }
+.num { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; }
+.result { margin: 12px 0 4px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-ink); border-radius: 8px; font-size: .92rem; }
+
+/* Barras */
+.bar { display: flex; height: 38px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); margin: 1em 0 .4em; font-size: .8rem; font-weight: 650; color: #fff; }
+.bar div { display: grid; place-items: center; padding: 0 4px; text-align: center; line-height: 1.1; }
+.cov { display: grid; grid-template-columns: 190px 1fr 70px; gap: 10px; align-items: center; margin: 8px 0; font-size: .92rem; }
+.cov .track { height: 14px; background: var(--surface-2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+.cov .fill { height: 100%; background: var(--accent); }
+@media (max-width: 560px) { .cov { grid-template-columns: 1fr 70px; } .cov .track { grid-column: 1 / -1; order: 3; } }
+
+/* Pasos de flujo */
+.flow { list-style: none; counter-reset: s; padding: 0; margin: .8em 0; }
+.flow li { counter-increment: s; position: relative; padding: 8px 12px 8px 46px; margin: 6px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.flow li::before { content: counter(s); position: absolute; left: 10px; top: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: .85rem; display: grid; place-items: center; }
+.flow.fail li::before { background: #c0392b; }
+.flow li.sub { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+
+/* SVG */
+svg { max-width: 100%; height: auto; display: block; }
+svg text { font-family: var(--font); }
+.fig { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 1em 0; }
+.fig figcaption { color: var(--muted); font-size: .88rem; margin-top: 8px; }
+.fig { overflow-x: auto; }
+@media (max-width: 700px) { .fig svg { max-width: none; min-width: 640px; } }
+.box { fill: var(--surface-2); stroke: var(--border); stroke-width: 1.5; }
+.box.hl { stroke: var(--accent); stroke-width: 2.5; fill: var(--accent-soft); }
+.box.db { fill: var(--surface); stroke-dasharray: 5 4; }
+.t { fill: var(--text); font-size: 15px; font-weight: 700; }
+.t2 { fill: var(--muted); font-size: 12.5px; }
+.t3 { fill: var(--text); font-size: 12px; }
+.ln { stroke: var(--muted); stroke-width: 2; fill: none; }
+.ln.dash { stroke-dasharray: 6 5; }
+.ln.main { stroke: var(--accent); stroke-width: 3.5; }
+.ah { fill: var(--muted); } .ahm { fill: var(--accent); }
+.st-ok { fill: var(--c-ok-bg); stroke: var(--c-ok-bd); stroke-width: 2; }
+.st-bad { fill: var(--c-bad-bg); stroke: var(--c-bad-bd); stroke-width: 2; }
+.st-mid { fill: var(--c-warn-bg); stroke: var(--c-warn-bd); stroke-width: 2; }
+
+details { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; margin: 10px 0; }
+details summary { cursor: pointer; font-weight: 650; }
+details[open] summary { margin-bottom: 6px; }
+.q { color: var(--accent-ink); font-weight: 800; margin-right: 6px; }
+footer { color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="topbar">
+  <button class="icon-btn" id="menuBtn" aria-label="Abrir el índice">☰</button>
+  <div class="topbar-title">Task_Messaging — qué hice</div>
+  <button class="icon-btn" id="themeBtnTop" aria-label="Cambiar entre tema claro y oscuro">◐</button>
+</header>
+<div class="scrim" id="scrim"></div>
+
+<nav class="toc" id="toc" aria-label="Índice">
+  <div class="brand"><span class="brand-badge">✉</span> Mensajería</div>
+  <p class="sub">De llamarse por HTTP a dejarse mensajes</p>
+  <ol>
+    <li><a href="#resumen"><span class="n">01</span>Resumen</a></li>
+    <li><a href="#consigna"><span class="n">02</span>Qué pedía la tarea</a></li>
+    <li><a href="#arquitectura"><span class="n">03</span>La arquitectura</a></li>
+    <li><a href="#etapas"><span class="n">04</span>Las 5 etapas</a></li>
+    <li><a href="#operaciones"><span class="n">05</span>Qué pasa en cada operación</a></li>
+    <li><a href="#consumo"><span class="n">06</span>Cómo se consume un mensaje</a></li>
+    <li><a href="#escalado"><span class="n">07</span>Escalado y orden</a></li>
+    <li><a href="#perfiles"><span class="n">08</span>Perfiles y entornos</a></li>
+    <li><a href="#seguridad"><span class="n">09</span>Seguridad, logs y trazas</a></li>
+    <li><a href="#pruebas"><span class="n">10</span>Cómo lo probé</a></li>
+    <li><a href="#hallazgos"><span class="n">11</span>Lo que encontré probando</a></li>
+    <li><a href="#rubrica"><span class="n">12</span>Rúbrica y evidencia</a></li>
+    <li><a href="#ejecutar"><span class="n">13</span>Cómo ejecutarlo</a></li>
+    <li><a href="#decisiones"><span class="n">14</span>Decisiones y límites</a></li>
+    <li><a href="#repaso"><span class="n">15</span>Preguntas de repaso</a></li>
+  </ol>
+  <div class="tools"><button class="btn" id="themeBtn">Cambiar tema</button></div>
+</nav>
+
+<main><div class="wrap">
+
+<!-- ========================= 01 RESUMEN ========================= -->
+<section id="resumen">
+  <div class="hero">
+    <span class="kicker">TASK_MESSAGING · GYM CRM</span>
+    <h1>Qué hice en esta tarea, paso a paso</h1>
+    <p class="lead">Hasta ahora, cuando agregabas un training, <code>gym-crm</code> <strong>llamaba por HTTP</strong> al microservicio y esperaba su respuesta.
+    Ahora <strong>le deja un mensaje en una cola de ActiveMQ</strong> y sigue con su vida: el microservicio lo retira cuando puede. Si el microservicio
+    está caído, el CRM sigue funcionando y los avisos esperan en la cola, en disco, hasta que vuelva.</p>
+    <div class="stats">
+      <div class="stat"><b>4</b><span>módulos en el monorepo (se sumó <code>message-broker</code>)</span></div>
+      <div class="stat"><b>887</b><span>tests (617 + 241 + 23 + 6), todos en verde, en orden aleatorio</span></div>
+      <div class="stat"><b>98,6–100 %</b><span>cobertura de líneas por módulo (mínimo exigido: 80 %)</span></div>
+      <div class="stat"><b>77 / 77</b><span>chequeos con broker, CRM y dos microservicios corriendo de verdad</span></div>
+      <div class="stat"><b>9</b><span>hallazgos reales que encontré probando y corregí</span></div>
+    </div>
+  </div>
+  <div class="callout concept">
+    <span class="ttl">La idea en una frase</span>
+    Antes: «llamo al microservicio y <strong>espero que conteste</strong>». Ahora: «dejo el aviso en el <strong>buzón</strong> (el broker) y espero que el buzón me confirme que lo guardó».
+    El CRM ya no depende de que el microservicio esté vivo; depende del buzón.
+  </div>
+</section>
+
+<!-- ========================= 02 CONSIGNA ========================= -->
+<section id="consigna">
+  <h2>Qué pedía la tarea</h2>
+  <p>El enunciado (<code>Task_Messaging.pdf</code>) es corto: <strong>dos puntos</strong>. La rúbrica es la de siempre, con 100 puntos:</p>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Lo que pedía</th><th>Lo que hice</th></tr>
+    <tr><td>1</td><td>Reemplazar la comunicación REST entre microservicios por comunicación <strong>asincrónica</strong>, con ActiveMQ</td><td><code>gym-crm</code> publica con <code>JmsTemplate</code>; el microservicio consume con <code>@JmsListener</code>; el broker es un módulo nuevo. Ya no hay cliente HTTP entre ellos</td></tr>
+    <tr><td>2</td><td>(Opcional) Cola de mensajes muertos para mensajes inválidos (falta información requerida)</td><td>Cada mensaje se valida; el inválido va <strong>directo</strong> a <code>DLQ.trainer-workload.updates</code>, con su cuerpo original y el motivo</td></tr>
+  </table></div>
+  <div class="bar" role="img" aria-label="Reparto de puntos de la rúbrica: 60 funcional, 10 código limpio, 10 logging, 10 tests, 10 específicos">
+    <div style="flex:60;background:#0f766e">Funcional y build · 60</div>
+    <div style="flex:10;background:#1f5fbf">Código limpio · 10</div>
+    <div style="flex:10;background:#7a43b8">Logging · 10</div>
+    <div style="flex:10;background:#b86a00">Tests · 10</div>
+    <div style="flex:10;background:#c0392b">Específicos · 10</div>
+  </div>
+  <p>Los <strong>10 puntos «específicos»</strong> de esta tarea son cinco cosas concretas:</p>
+  <ul>
+    <li><strong>Manejo de errores de los mensajes</strong> (qué pasa con uno que falla o que viene mal).</li>
+    <li><strong>Configuración JMS por entorno</strong>, con perfiles.</li>
+    <li><strong>Escalado horizontal</strong> de los consumidores.</li>
+    <li><strong>JSON</strong> para serializar los mensajes.</li>
+    <li>ActiveMQ <strong>administrado por Spring</strong>, no con las primitivas de JMS a mano.</li>
+  </ul>
+  <div class="callout concept">
+    <span class="ttl">Una duda que había que despejar antes de escribir código</span>
+    El CRM era <strong>estricto</strong>: si el aviso no se confirmaba, la operación entera se revertía. Con mensajería el CRM ya no espera al microservicio, pero
+    sí puede esperar la <strong>confirmación del broker</strong> de que guardó el aviso. Elegiste mantener la política estricta contra el broker: si el broker no confirma,
+    se revierte todo y el cliente recibe un error. También elegiste que el broker fuera un módulo propio del repo (sin Docker) y quitar solo la parte HTTP de escritura, dejando Eureka y las consultas.
+  </div>
+</section>
+
+<!-- ========================= 03 ARQUITECTURA ========================= -->
+<section id="arquitectura">
+  <h2>La arquitectura</h2>
+  <figure class="fig">
+    <svg viewBox="0 0 900 450" role="img" aria-labelledby="a-t a-d">
+      <title id="a-t">Arquitectura de la plataforma con mensajería</title>
+      <desc id="a-d">El cliente llama a gym-crm con un JWT de usuario. gym-crm publica un aviso en una cola del message-broker y espera su confirmación. trainer-workload-service retira los avisos de la cola. Los mensajes inválidos y los que agotan sus reintentos van a una cola de mensajes muertos. Los dos servicios se registran en Eureka de forma informativa.</desc>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ahm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ahm"/></marker>
+      </defs>
+      <rect class="box" x="300" y="14" width="300" height="56" rx="12"/>
+      <text class="t" x="450" y="38" text-anchor="middle">discovery-server (Eureka) :8761</text>
+      <text class="t2" x="450" y="58" text-anchor="middle">informativo: ya nadie lo usa para llamar</text>
+
+      <rect class="box" x="14" y="168" width="120" height="64" rx="12"/>
+      <text class="t" x="74" y="196" text-anchor="middle">Cliente</text>
+      <text class="t2" x="74" y="216" text-anchor="middle">JWT de usuario</text>
+
+      <rect class="box hl" x="190" y="150" width="190" height="100" rx="12"/>
+      <text class="t" x="285" y="184" text-anchor="middle">gym-crm :8080</text>
+      <text class="t2" x="285" y="206" text-anchor="middle">agrega un training /</text>
+      <text class="t2" x="285" y="224" text-anchor="middle">borra un trainee</text>
+
+      <rect class="box hl" x="450" y="150" width="190" height="100" rx="12"/>
+      <text class="t" x="545" y="180" text-anchor="middle">message-broker</text>
+      <text class="t2" x="545" y="200" text-anchor="middle">ActiveMQ :61616</text>
+      <text class="t3" x="545" y="226" text-anchor="middle">cola trainer-workload.updates</text>
+
+      <rect class="box hl" x="712" y="150" width="176" height="100" rx="12"/>
+      <text class="t" x="800" y="176" text-anchor="middle">trainer-workload</text>
+      <text class="t" x="800" y="196" text-anchor="middle">-service :8081</text>
+      <text class="t2" x="800" y="222" text-anchor="middle">N consumidores</text>
+
+      <rect class="box db" x="450" y="320" width="190" height="52" rx="10"/>
+      <text class="t3" x="545" y="343" text-anchor="middle">DLQ.trainer-workload.updates</text>
+      <text class="t2" x="545" y="361" text-anchor="middle">mensajes muertos</text>
+
+      <rect class="box db" x="200" y="330" width="170" height="40" rx="10"/>
+      <text class="t3" x="285" y="355" text-anchor="middle">H2 local / PostgreSQL</text>
+      <rect class="box db" x="720" y="330" width="160" height="40" rx="10"/>
+      <text class="t3" x="800" y="355" text-anchor="middle">H2 en memoria</text>
+
+      <line class="ln" x1="136" y1="200" x2="188" y2="200" marker-end="url(#ah)"/>
+      <line class="ln main" x1="382" y1="200" x2="448" y2="200" marker-end="url(#ahm)"/>
+      <text class="t3" x="415" y="128" text-anchor="middle" style="font-weight:700">publica el aviso</text>
+      <text class="t2" x="415" y="146" text-anchor="middle">JSON · persistente</text>
+      <text class="t2" x="415" y="274" text-anchor="middle">espera el «ack»</text>
+      <text class="t2" x="415" y="292" text-anchor="middle">del broker</text>
+      <line class="ln main" x1="642" y1="200" x2="710" y2="200" marker-end="url(#ahm)"/>
+      <text class="t3" x="676" y="128" text-anchor="middle" style="font-weight:700">lo retira</text>
+      <text class="t2" x="676" y="146" text-anchor="middle">cuando puede</text>
+
+      <line class="ln" x1="285" y1="252" x2="285" y2="328" marker-end="url(#ah)"/>
+      <line class="ln" x1="800" y1="252" x2="800" y2="328" marker-end="url(#ah)"/>
+      <path class="ln dash" d="M740 252 C 740 310, 700 346, 642 346" marker-end="url(#ah)"/>
+      <text class="t2" x="690" y="392" text-anchor="middle">inválidos y reintentos agotados</text>
+
+      <path class="ln dash" d="M260 148 C 270 100, 300 72, 330 70" marker-end="url(#ah)"/>
+      <path class="ln dash" d="M830 148 C 820 100, 700 72, 570 70" marker-end="url(#ah)"/>
+      <text class="t2" x="214" y="104" text-anchor="end">se registra</text>
+      <text class="t2" x="888" y="104" text-anchor="end">se registra</text>
+    </svg>
+    <figcaption>Línea verde: el camino del aviso (CRM → cola → microservicio). Punteadas: Eureka (solo informativo) y la cola de mensajes muertos.</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <tr><th>Módulo</th><th>Qué es</th><th>Puerto</th></tr>
+    <tr><td><code>gym-crm/</code></td><td>La API original. Publica un aviso por cada training que se agrega o se borra.</td><td>8080</td></tr>
+    <tr><td><code>trainer-workload-service/</code></td><td>Consume los avisos, calcula las horas por trainer, año y mes, y las expone por una API de <strong>consulta</strong> (solo lectura).</td><td>8081</td></tr>
+    <tr><td><code>message-broker/</code></td><td><strong>Nuevo.</strong> ActiveMQ Classic embebido, como proceso aparte (igual que Eureka): con usuario y password, mensajes en disco y una cola de mensajes muertos por cola.</td><td>61616</td></tr>
+    <tr><td><code>discovery-server/</code></td><td>Eureka. Los servicios siguen registrándose, pero ya nada lo usa para llamarse.</td><td>8761</td></tr>
+  </table></div>
+  <div class="callout concept">
+    <span class="ttl">¿Qué es un broker?</span>
+    Es un <strong>buzón con empleado</strong>. Quien tiene algo que avisar lo deja en una <em>cola</em> y se va; quien lo necesita lo retira cuando puede.
+    El broker lo guarda mientras tanto. Para que no se pierda si el broker se reinicia, el mensaje es <strong>persistente</strong>: se escribe en disco antes de que el broker confirme.
+    A esa confirmación se la llama <em>ack</em>.
+  </div>
+  <div class="callout concept">
+    <span class="ttl">¿Cola o tópico?</span>
+    Una <strong>cola</strong> entrega cada mensaje a <em>un solo</em> consumidor (si hay varios, se lo reparten). Un tópico lo entrega a <em>todos</em>.
+    Acá hace falta la cola: sumar los minutos dos veces por haber dos consumidores sería un error.
+  </div>
+  <div class="callout concept">
+    <span class="ttl">¿Por qué sigue habiendo un contrato sin compartir código?</span>
+    Los dos servicios solo comparten <strong>el JSON del mensaje</strong>, no clases. El mensaje no dice «soy un <code>com.gymcrm...WorkloadMessage</code>» (eso ataría al consumidor a los nombres de clase del CRM):
+    lleva un identificador lógico, <code>_type = workloadUpdate</code>, y cada servicio lo asocia a su propia clase.
+  </div>
+</section>
+
+<!-- ========================= 04 ETAPAS ========================= -->
+<section id="etapas">
+  <h2>Las 5 etapas</h2>
+  <p>Trabajé por partes, y al final de cada una verifiqué de verdad (tests <em>y</em> procesos reales) antes de seguir.</p>
+
+  <article class="stage" id="etapa-1">
+    <div class="stage-head"><span class="num">1</span><h3>El broker: un módulo propio</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Creé el módulo <code>message-broker</code>: una aplicación Spring Boot sin servidor web que arranca un <code>BrokerService</code> de ActiveMQ <em>como un bean</em>, así que Spring lo arranca y lo detiene con el contexto.</li>
+      <li><strong>Autenticación obligatoria</strong> (sin acceso anónimo). El password sale <em>solo</em> de la variable <code>BROKER_PASSWORD</code>; si falta, el broker no arranca y el mensaje la nombra.</li>
+      <li><strong>Persistencia en disco</strong> (KahaDB) y <strong>una cola de mensajes muertos por cola</strong> (<code>DLQ.&lt;cola&gt;</code>), para que los fallos de una cola no se mezclen con los de otra.</li>
+      <li>Crea al arrancar la cola <code>trainer-workload.updates</code> y su DLQ.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>No tenés Docker ni un ActiveMQ instalado: así el broker es «un jar más» que se levanta con <code>java -jar</code>, igual que Eureka.</p>
+    <div class="result">23 tests (autenticación, entrega, DLQ, persistencia tras reiniciar el broker). Rompí a propósito la política de DLQ y la autenticación, y los tests lo detectaron. Lo corrí como jar real sobre JDK 26.</div>
+  </article>
+
+  <article class="stage" id="etapa-2">
+    <div class="stage-head"><span class="num">2</span><h3>El productor en gym-crm</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li><code>JmsTrainerWorkloadClient</code>: publica el aviso con <code>JmsTemplate</code> como <strong>JSON de texto, persistente</strong>, y espera el ack del broker <em>dentro</em> de la transacción.</li>
+      <li>Cada mensaje lleva <code>JMSXGroupID = username del trainer</code> (para conservar el orden, ver la sección 07) y el <code>transactionId</code> del request.</li>
+      <li>Conservé lo bueno de antes: el notificador con <strong>compensación</strong> y la política <strong>estricta</strong> (503 / 504 / 502).</li>
+      <li>Borré el cliente HTTP, el circuit breaker, el balanceador de carga y el token de servicio de escritura.</li>
+      <li>Un solo valor, <code>send-timeout</code>, acota <em>todas</em> las esperas al broker (conectar, saludar y confirmar).</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>El CRM sigue siendo estricto y sin depender del microservicio. Y como cada espera al broker tiene tope, un broker colgado no cuelga cada request.</p>
+    <div class="result">Verificado con el broker y gym-crm reales: el aviso llega a la cola con el JSON, el grupo, el tipo y el <code>transactionId</code>; con el broker caído el CRM responde 503 en menos de un segundo, y al volver el broker se reconecta solo.</div>
+  </article>
+
+  <article class="stage" id="etapa-3">
+    <div class="stage-head"><span class="num">3</span><h3>El consumidor en trainer-workload-service</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li><code>WorkloadMessageListener</code> (<code>@JmsListener</code>) retira los avisos. Un conversor los <strong>lee y valida</strong>: devuelve <code>Valid</code> o <code>Invalid</code> (con el cuerpo original y el motivo).</li>
+      <li>Un mensaje <strong>inválido</strong> va directo a la DLQ, sin reintentos inútiles. Una <strong>falla pasajera</strong> (por ejemplo, la base no responde) se reintenta con espera creciente y, agotados los reintentos, el broker lo manda a la misma DLQ.</li>
+      <li><strong>Idempotencia</strong>: la tabla <code>processed_messages</code> guarda el <code>JMSMessageID</code> en la misma transacción que el cambio de horas, así un mensaje reentregado no se cuenta dos veces.</li>
+      <li>Consumidores configurables por instancia, con los avisos de cada trainer siempre en un mismo consumidor y en orden.</li>
+      <li>Perfiles <code>local / dev / stg / prod</code> para el broker, los consumidores y los reintentos.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Es la mitad que faltaba: sin un consumidor, los avisos solo se acumularían en la cola. Y cubre casi todos los puntos «específicos» de la rúbrica.</p>
+    <div class="result">Con broker, gym-crm y <strong>dos instancias</strong> del microservicio, sin Eureka de por medio: ambas procesaron avisos y cada trainer lo atendió una sola. Con el microservicio caído, el CRM siguió respondiendo 200; al volver, se puso al día.</div>
+  </article>
+
+  <article class="stage" id="etapa-4">
+    <div class="stage-head"><span class="num">4</span><h3>Limpieza, documentación y scripts</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Borré el <code>POST /api/trainer-workloads</code> y el scope <code>workload:write</code>: el microservicio quedó de <strong>solo lectura</strong>.</li>
+      <li>Reescribí los README, el script de tokens y <code>scripts/verify-platform.sh</code>, que ahora levanta el broker, Eureka, dos instancias del microservicio y el CRM.</li>
+      <li>Agregué un <em>fuzz</em> para los mensajes (el equivalente, para la cola, del que ya había para la API HTTP).</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Que el repo cuente una sola historia: nada del código ni de la documentación habla ya de una llamada HTTP que no existe.</p>
+    <div class="result">77 chequeos de punta a punta, todos [OK]. El fuzz encontró un problema de seguridad real (ver la sección 11).</div>
+  </article>
+
+  <article class="stage" id="etapa-final">
+    <div class="stage-head"><span class="num">5</span><h3>Auditoría final</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Revisé el código, los logs y los secretos; agregué el test de perfiles que le faltaba al microservicio.</li>
+      <li>Construí una <strong>copia limpia</strong> del repo, con el orden de los tests <strong>aleatorio</strong>, y volví a correr los 77 chequeos sobre sus jars.</li>
+      <li>Después, a pedido tuyo, una segunda auditoría con revisión independiente del diff completo: encontré y corregí cuatro cosas más.</li>
+    </ul>
+    <div class="result">Todo en verde, y todo commiteado en <code>main</code>.</div>
+  </article>
+</section>
+
+<!-- ========================= 05 OPERACIONES ========================= -->
+<section id="operaciones">
+  <h2>Qué pasa en cada operación</h2>
+
+  <h3>Agregar un training</h3>
+  <ol class="flow">
+    <li>El cliente llama <code>POST /api/trainings</code> con su token. <code>gym-crm</code> valida y guarda el training (el <code>INSERT</code> ocurre dentro de la transacción).</li>
+    <li>Como último paso, publica el aviso <code>ADD</code> en la cola y <strong>espera el ack del broker</strong>.</li>
+    <li>Si el broker confirma, se hace el <em>commit</em> y el cliente recibe <code>200</code>.</li>
+    <li><em>Después, por su cuenta</em>, el microservicio retira el aviso y suma los minutos al mes del training.</li>
+  </ol>
+
+  <h3>Si el broker no confirma</h3>
+  <p>Qué se sabe del aviso depende de <strong>hasta dónde llegó el envío</strong>, no del tipo de excepción: si falló <em>antes</em> de empezar a enviar, seguro no salió.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Situación</th><th>Respuesta</th><th>Qué se sabe del aviso</th></tr>
+    <tr><td>Falló antes de enviar: el broker está caído, no contesta al conectarse, o no tiene recursos</td><td><span class="pill r">503</span></td><td>No se publicó: nada que deshacer</td></tr>
+    <tr><td>El envío empezó pero el broker no confirmó a tiempo, o se cortó la conexión</td><td><span class="pill y">504</span></td><td><strong>Desconocido</strong>: pudo quedar en la cola</td></tr>
+    <tr><td>El broker rechazó las credenciales, o el aviso no se pudo convertir a JSON</td><td><span class="pill r">502</span></td><td>No se publicó</td></tr>
+  </table></div>
+  <p>En los tres casos la operación entera se <strong>revierte</strong> y el cuerpo del error dice «la operación no se realizó».</p>
+
+  <h3>Borrar un trainee (con varios trainings)</h3>
+  <p>Un training solo se borra cuando se borra su trainee (cascada), así que borrar un trainee con N trainings publica <strong>N avisos</strong> <code>DELETE</code>. Si el aviso 3 falla:</p>
+  <ol class="flow fail">
+    <li>Los avisos 1 y 2 ya están en la cola, pero la base va a hacer <em>rollback</em>.</li>
+    <li>Entonces se publica el aviso <strong>inverso</strong> de cada uno (un <code>DELETE</code> publicado se deshace con un <code>ADD</code>).</li>
+    <li>Viajan con el mismo grupo (el trainer), así que el consumidor los procesa en ese orden y las horas vuelven a quedar como estaban.</li>
+    <li class="sub">Un aviso que dio <strong>504</strong> (ambiguo) <strong>no</strong> se compensa a ciegas: podría restar horas que nunca se sumaron. Queda como <code>ERROR</code> en el log para revisarlo a mano.</li>
+  </ol>
+
+  <h3>Quién se cae y qué pasa</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Se cae…</th><th>Efecto en <code>gym-crm</code></th><th>Efecto en el microservicio</th></tr>
+    <tr><td>El microservicio</td><td><span class="pill g">200</span> Todo sigue funcionando</td><td>Los avisos esperan en la cola, en disco. Al volver, los procesa todos</td></tr>
+    <tr><td>El broker</td><td><span class="pill r">503</span> No se pueden agregar trainings ni borrar trainees con trainings. Registrar usuarios sigue funcionando. <code>/actuator/health</code> da 503</td><td>Su consumidor reintenta la conexión cada 5 s y se reconecta solo</td></tr>
+    <tr><td>El broker, y vuelve</td><td>Se reconecta <strong>solo</strong>, sin reiniciar el CRM</td><td>Los avisos que ya estaban en disco siguen ahí</td></tr>
+  </table></div>
+  <div class="callout ok">
+    <span class="ttl">Lo que ganamos</span>
+    <code>gym-crm</code> ya no depende de que el microservicio esté vivo. Antes, sin el microservicio no se podía agregar un training; ahora sí, y las horas se ponen al día cuando vuelve.
+  </div>
+</section>
+
+<!-- ========================= 06 CONSUMO ========================= -->
+<section id="consumo">
+  <h2>Cómo se consume un mensaje</h2>
+  <figure class="fig">
+    <svg viewBox="0 0 880 310" role="img" aria-labelledby="c-t c-d">
+      <title id="c-t">Qué pasa con cada mensaje que llega al microservicio</title>
+      <desc id="c-d">Un conversor lee el mensaje y lo valida. Si es válido, se aplican las horas y se marca su identificador en una sola transacción. Si es válido pero falla al aplicarse, hay rollback y el broker lo reentrega con espera creciente; agotados los reintentos va a la cola de mensajes muertos. Si es inválido, va directo a la cola de mensajes muertos con el motivo.</desc>
+      <defs>
+        <marker id="c-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <rect class="box" x="14" y="118" width="130" height="64" rx="12"/>
+      <text class="t" x="79" y="146" text-anchor="middle">Mensaje</text>
+      <text class="t2" x="79" y="166" text-anchor="middle">de la cola</text>
+
+      <rect class="box hl" x="196" y="104" width="190" height="92" rx="12"/>
+      <text class="t" x="291" y="136" text-anchor="middle">Conversor</text>
+      <text class="t2" x="291" y="158" text-anchor="middle">lee el JSON y</text>
+      <text class="t2" x="291" y="176" text-anchor="middle">valida los campos</text>
+
+      <rect class="st-ok" x="470" y="14" width="400" height="62" rx="10"/>
+      <text class="t3" x="670" y="40" text-anchor="middle" style="font-weight:700">Válido → aplica las horas y marca el id</text>
+      <text class="t2" x="670" y="60" text-anchor="middle">todo en una transacción · se confirma el mensaje</text>
+
+      <rect class="st-mid" x="470" y="124" width="400" height="62" rx="10"/>
+      <text class="t3" x="670" y="150" text-anchor="middle" style="font-weight:700">Válido, pero falla al aplicarlo → rollback</text>
+      <text class="t2" x="670" y="170" text-anchor="middle">el broker reentrega con espera creciente; agotados → DLQ</text>
+
+      <rect class="st-bad" x="470" y="234" width="400" height="62" rx="10"/>
+      <text class="t3" x="670" y="260" text-anchor="middle" style="font-weight:700">Inválido → directo a la DLQ</text>
+      <text class="t2" x="670" y="280" text-anchor="middle">con su cuerpo original y el motivo (dlqReason)</text>
+
+      <line class="ln" x1="146" y1="150" x2="194" y2="150" marker-end="url(#c-ah)"/>
+      <path class="ln main" d="M388 150 C 430 150, 430 45, 468 45" marker-end="url(#c-ah)"/>
+      <line class="ln" x1="388" y1="155" x2="468" y2="155" marker-end="url(#c-ah)"/>
+      <path class="ln" d="M388 150 C 430 150, 430 265, 468 265" marker-end="url(#c-ah)"/>
+    </svg>
+    <figcaption>Un mensaje inválido es un <em>resultado</em> (tiene destino), no una excepción: reintentarlo nunca lo arreglaría.</figcaption>
+  </figure>
+
+  <div class="callout concept">
+    <span class="ttl">¿Por qué «inválido» y «falla pasajera» se tratan distinto?</span>
+    Un JSON roto o un aviso sin duración <strong>nunca</strong> va a poder procesarse, por más veces que se reintente: reintentarlo solo gasta un consumidor. En cambio, si la base no respondió un segundo,
+    el mismo mensaje <em>sí</em> puede funcionar después. Por eso uno va directo a la DLQ y el otro se reintenta.
+  </div>
+
+  <h3>Qué trae un mensaje en la DLQ</h3>
+  <p>Conserva su <strong>cuerpo original, tal cual</strong> (para corregirlo y reenviarlo) y suma propiedades que dicen de dónde vino y por qué está ahí:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Propiedad</th><th>Qué dice</th><th>Quién la pone</th></tr>
+    <tr><td><code>dlqReason</code></td><td>Por qué es inválido: nombra los campos o el error de formato, nunca los valores</td><td>El microservicio</td></tr>
+    <tr><td><code>dlqOriginalQueue</code>, <code>dlqOriginalMessageId</code></td><td>De qué cola venía y qué <code>JMSMessageID</code> tenía</td><td>El microservicio</td></tr>
+    <tr><td><code>dlqFailedAt</code></td><td>Cuándo se mandó a la DLQ (ISO-8601)</td><td>El microservicio</td></tr>
+    <tr><td><code>dlqDeliveryFailureCause</code></td><td>«Superó el límite de reentregas»: el mensaje agotó sus reintentos (la causa real está en el log del servicio)</td><td>El broker</td></tr>
+  </table></div>
+
+  <h3>Que no se cuente dos veces</h3>
+  <p>ActiveMQ entrega <strong>al menos una vez</strong>: si el microservicio aplica un aviso a su base y se cae <em>antes</em> de confirmarle al broker, el broker lo reentrega. Sin defensa, esas horas se sumarían dos veces.
+  La tabla <code>processed_messages</code> guarda el <code>JMSMessageID</code> <strong>en la misma transacción</strong> que el cambio de horas: «tiene marca» significa exactamente «ya se aplicó».</p>
+  <div class="callout warn">
+    <span class="ttl">Un caso sutil</span>
+    Un mensaje inválido se publica en la DLQ <em>antes</em> de confirmar el original. Si el servicio cae justo en medio, el mensaje puede quedar <strong>dos veces</strong> en la DLQ. No se pierde; es el precio de no perder nunca un mensaje.
+  </div>
+</section>
+
+<!-- ========================= 07 ESCALADO ========================= -->
+<section id="escalado">
+  <h2>Escalado y orden</h2>
+  <p>«Escalar horizontalmente los consumidores» significa poder procesar más avisos <strong>sumando consumidores</strong>, sin tocar el código. Hay dos perillas:</p>
+  <ul>
+    <li><code>gymcrm.workload.messaging.consumers</code>: cuántos consumidores corren <em>dentro</em> de una instancia.</li>
+    <li><strong>Más instancias</strong> del microservicio: todas leen de la misma cola y el broker reparte los mensajes (consumidores competidores).</li>
+  </ul>
+  <div class="callout bad">
+    <span class="ttl">El peligro de repartir</span>
+    Si dos consumidores se reparten los avisos de un mismo trainer, un <code>DELETE</code> puede procesarse <strong>antes</strong> que el <code>ADD</code> que compensa. Un <code>DELETE</code> de un trainer sin horas se ignora, y después el <code>ADD</code> deja minutos de más.
+  </div>
+  <p>La solución es un <strong>grupo de mensajes</strong>: cada aviso lleva <code>JMSXGroupID = username del trainer</code> y ActiveMQ entrega <em>todos los mensajes de un grupo al mismo consumidor, en orden</em>.</p>
+  <div class="tablewrap"><table>
+    <tr><th></th><th>Sin grupo</th><th>Con <code>JMSXGroupID</code></th></tr>
+    <tr><td>Reparto</td><td>Cualquier consumidor toma cualquier aviso</td><td>Cada trainer queda atado a un consumidor</td></tr>
+    <tr><td><code>ADD</code> y su <code>DELETE</code></td><td>Pueden procesarse al revés</td><td>Siempre en orden</td></tr>
+    <tr><td>Resultado</td><td><span class="pill r">horas de más</span></td><td><span class="pill g">horas exactas</span></td></tr>
+  </table></div>
+  <p>Lo comprobé de dos maneras: con 3 consumidores y 40 trainers, un test exige que todos queden en 0 (y <strong>falla</strong> si le saco el grupo), y con dos instancias reales ningún trainer fue atendido por las dos.</p>
+  <div class="callout warn">
+    <span class="ttl">Un detalle de Spring que me hizo tropezar</span>
+    <code>setConcurrency("3")</code> <strong>no</strong> significa «3 consumidores»: significa «arrancá con 1 y subí hasta 3 según la carga». Un consumidor que aparece o desaparece a mitad de camino reasigna grupos y puede desordenar.
+    Se escribe <code>"3-3"</code> para tener exactamente 3. Lo detectó un test que mira cuántos consumidores arrancaron.
+  </div>
+  <div class="callout concept">
+    <span class="ttl">El límite que queda: la base de datos</span>
+    Cada instancia del microservicio tiene <strong>su propia base H2 en memoria</strong> (decisión de la tarea anterior). Los consumidores escalan y cada trainer vive en una sola instancia, pero los datos <em>no se comparten</em>:
+    para escalar de verdad hace falta una base compartida.
+  </div>
+</section>
+
+<!-- ========================= 08 PERFILES ========================= -->
+<section id="perfiles">
+  <h2>Perfiles y entornos</h2>
+  <p>«La configuración JMS soporta varios entornos mediante perfiles». Cada servicio que habla con el broker tiene <code>application-local / dev / stg / prod.properties</code>. Sin elegir perfil arranca <code>local</code>.</p>
+  <div class="tablewrap"><table>
+    <tr><th></th><th><code>local</code></th><th><code>dev</code></th><th><code>stg</code></th><th><code>prod</code></th></tr>
+    <tr><td>Dirección del broker (<code>BROKER_URL</code>)</td><td><code>tcp://localhost:61616</code></td><td>igual, por defecto</td><td><strong>obligatoria</strong></td><td><strong>obligatoria</strong></td></tr>
+    <tr><td>Password (<code>BROKER_PASSWORD</code>)</td><td>obligatorio</td><td>obligatorio</td><td>obligatorio</td><td>obligatorio</td></tr>
+    <tr><td>gym-crm: timeout de envío</td><td>3 s</td><td>5 s</td><td>3 s</td><td>2 s</td></tr>
+    <tr><td>Microservicio: consumidores por instancia</td><td>2</td><td>2</td><td>3</td><td>5</td></tr>
+    <tr><td>Microservicio: prefetch</td><td>5</td><td>5</td><td>5</td><td>10</td></tr>
+    <tr><td>Reintentos antes de la DLQ</td><td>3 (0,5 s, ×2, tope 10 s)</td><td>2 (0,3 s)</td><td>3</td><td>5 (tope 30 s)</td></tr>
+  </table></div>
+  <div class="callout concept">
+    <span class="ttl">Por qué stg y prod no tienen dirección por defecto</span>
+    Si falta <code>BROKER_URL</code>, el servicio <strong>no arranca</strong> y el mensaje nombra la variable, en vez de conectarse por error a otro broker. Lo mismo con el password:
+    sin esa validación, Spring Boot deja <code>${BROKER_PASSWORD}</code> como <em>texto literal</em> y el servicio intentaría autenticarse con ese texto.
+  </div>
+  <p>Con más de un broker, la URL usa el transporte <code>failover</code>: <code>failover:(tcp://broker1:61616,tcp://broker2:61616)</code>. Un test por servicio resuelve cada perfil igual que Spring Boot al arrancar, <em>sin</em> necesitar un broker.</p>
+</section>
+
+<!-- ========================= 09 SEGURIDAD / LOGS ========================= -->
+<section id="seguridad">
+  <h2>Seguridad, logs y trazas</h2>
+  <h3>Seguridad</h3>
+  <ul>
+    <li><strong>El broker exige usuario y password</strong> (sin acceso anónimo), escucha solo en <code>localhost</code> por defecto y rechaza mensajes de más de 1 MB. Su configuración nunca imprime el password.</li>
+    <li><strong>La API de consulta</strong> del microservicio sigue protegida con un JWT de servicio, ahora con un único permiso: <code>workload:read</code>. Como el CRM ya no la llama, el token lo fabrica a mano <code>scripts/service-token.sh</code>.</li>
+    <li>Un mensaje <strong>no puede elegir qué clase se instancia</strong>: el conversor solo acepta el tipo <code>workloadUpdate</code> (ver la sección 11).</li>
+  </ul>
+  <h3>Logs</h3>
+  <ul>
+    <li>Niveles: <code>DEBUG</code> detalle, <code>INFO</code> eventos de negocio («aviso publicado», «aviso recibido», «workload actualizado»), <code>WARN</code> rechazos y mensajes a la DLQ, <code>ERROR</code> solo lo que pide intervención manual.</li>
+    <li><strong>Nunca</strong> aparecen el password del broker, los tokens ni el cuerpo de un mensaje. El motivo de un mensaje inválido nombra campos, no valores. El log de un fallo al procesar muestra solo el <em>tipo</em> de la causa, no su mensaje (el de una excepción de la base puede traer datos de una fila).</li>
+  </ul>
+  <h3>Una operación, un solo id</h3>
+  <p>El <code>transactionId</code> del request viaja ahora <strong>como propiedad del mensaje</strong>, y el consumidor lo adopta mientras lo procesa. Una operación se sigue en los dos logs con un solo <code>grep</code>. Como el valor viene de afuera, solo se acepta si parece un identificador (letras, números y guiones, de 8 a 64 caracteres); si trae saltos de línea, por ejemplo, se descarta.</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>grep "38923a7e-9638-486b-9b56-aadaf3d68e1a" gym-crm.log trainer-workload.log</pre></div>
+</section>
+
+<!-- ========================= 10 PRUEBAS ========================= -->
+<section id="pruebas">
+  <h2>Cómo lo probé</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Módulo</th><th>Tests</th><th>Cobertura de líneas</th></tr>
+    <tr><td><code>gym-crm</code></td><td>617</td><td>98,59 %</td></tr>
+    <tr><td><code>trainer-workload-service</code></td><td>241</td><td>98,64 %</td></tr>
+    <tr><td><code>message-broker</code></td><td>23</td><td>100 %</td></tr>
+    <tr><td><code>discovery-server</code></td><td>6</td><td>100 %</td></tr>
+  </table></div>
+  <div class="cov"><span>gym-crm</span><div class="track"><div class="fill" style="width:98.59%"></div></div><b>98,59 %</b></div>
+  <div class="cov"><span>trainer-workload-service</span><div class="track"><div class="fill" style="width:98.64%"></div></div><b>98,64 %</b></div>
+  <div class="cov"><span>message-broker</span><div class="track"><div class="fill" style="width:100%"></div></div><b>100 %</b></div>
+  <div class="cov"><span>discovery-server</span><div class="track"><div class="fill" style="width:100%"></div></div><b>100 %</b></div>
+  <p class="small muted">El build exige al menos 80 %.</p>
+
+  <h3>Cuatro ideas que usé</h3>
+  <ul>
+    <li><strong>Un broker de verdad dentro del test.</strong> En vez de mockear JMS, los tests levantan un ActiveMQ real en la JVM (con usuario y password): publican de verdad, leen lo que llegó a la cola, hacen que el broker <em>tarde</em> (para probar el timeout), lo apagan (503) o dejan que un mensaje agote sus reintentos y aparezca en la DLQ.</li>
+    <li><strong>Romper a propósito (mutaciones).</strong> Cambié el código para ver si algún test se quejaba: la política de DLQ, la autenticación, <code>JMSXGroupID</code>, la clasificación 503/504, el chequeo de mensajes repetidos, la sesión transaccional y el envío de inválidos a la DLQ. Los tests detectaron todas.</li>
+    <li><strong>Fuzz de mensajes.</strong> Cada campo con ~40 valores hostiles, cuerpos rotos, tipos hostiles y mensajes que no son de texto: <em>ninguno</em> puede hacer lanzar una excepción al conversor.</li>
+    <li><strong>Copia limpia y orden aleatorio.</strong> El build se verificó desde una copia exportada del repo, con el orden de clases y de métodos <em>aleatorio</em> (lo que pide el principio «independiente» de FIRST).</li>
+  </ul>
+
+  <h3>Los 77 chequeos con procesos reales</h3>
+  <p><code>scripts/verify-platform.sh</code> levanta el broker, Eureka, <strong>dos instancias</strong> del microservicio y gym-crm, y comprueba:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Sección</th><th>Qué verifica</th></tr>
+    <tr><td>A</td><td>Arranque: sin <code>BROKER_PASSWORD</code> no arrancan y nombran la variable; el microservicio arranca <em>antes</em> que el broker y se conecta solo; registro en Eureka</td></tr>
+    <tr><td>B</td><td>Los avisos llegan por la cola y las horas se suman (con un instante de demora: es asincrónico)</td></tr>
+    <tr><td>C</td><td>Escalado: ambas instancias procesan, y cada trainer lo atiende una sola</td></tr>
+    <tr><td>D</td><td>Orden: borrar un trainee con 15 trainings deja a todos en 0</td></tr>
+    <tr><td>E</td><td>Cuatro mensajes inválidos (JSON roto, sin duración, sin tipo, tipo con nombre de clase) terminan en la DLQ con su motivo</td></tr>
+    <tr><td>F</td><td>La API de consulta: 401 / 403 / token vencido / otro secreto; ya no acepta avisos por HTTP</td></tr>
+    <tr><td>G, H</td><td>Un solo <code>transactionId</code> en los dos logs; errores 4xx, nunca 5xx</td></tr>
+    <tr><td>I</td><td><strong>Desacople</strong>: con el microservicio caído, el CRM responde 200; al volver, se pone al día</td></tr>
+    <tr><td>J</td><td><strong>El broker cae</strong>: 503 y nada se guarda; al reiniciarlo, los avisos que estaban en disco siguen ahí y el CRM se reconecta solo</td></tr>
+    <tr><td>K</td><td>Ningún secreto ni token en ningún log</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 11 HALLAZGOS ========================= -->
+<section id="hallazgos">
+  <h2>Lo que encontré probando</h2>
+  <p>Probar sirve para encontrar errores de verdad. Estos nueve existían o habrían existido, y quedaron corregidos con un test que los fija:</p>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Qué pasaba</th><th>Cómo lo encontré</th><th>Arreglo</th></tr>
+    <tr><td>1</td><td>El convertidor de Spring toma un tipo de mensaje que no conoce como el <strong>nombre de una clase</strong> y la instancia: quien publicara en la cola elegía qué clase se construía</td><td>El fuzz de mensajes</td><td>Solo se acepta <code>workloadUpdate</code>, antes de leer el contenido</td></tr>
+    <tr><td>2</td><td><code>setConcurrency("3")</code> arrancaba 1 consumidor y subía hasta 3 (dinámico), lo que puede desordenar los grupos</td><td>Un test de cuántos consumidores arrancan</td><td><code>"3-3"</code></td></tr>
+    <tr><td>3</td><td>Un broker que acepta la conexión pero no contesta hacía esperar 10 s, ignorando el timeout configurado</td><td>Un cliente de prueba contra un socket mudo</td><td>Se agregan <code>connectionTimeout</code> y <code>negotiateTimeout</code> a la URL</td></tr>
+    <tr><td>4</td><td>Un mensaje que no es de texto lanzaba <code>IllegalArgumentException</code> (no la excepción de conversión) y quedaba reintentándose</td><td>Un test del conversor</td><td>Cualquier fallo al leer se trata como «inválido»</td></tr>
+    <tr><td>5</td><td>El health de JMS ponía <code>/actuator/health</code> en DOWN aunque la integración estuviera apagada</td><td>La suite completa</td><td>Sigue al mismo interruptor que la mensajería</td></tr>
+    <tr><td>6</td><td>Los 405, 415 y 400 que genera Spring salían <strong>sin <code>transactionId</code></strong> en el cuerpo (en el microservicio y en gym-crm)</td><td>Un test movido (microservicio) y el jar real (gym-crm)</td><td>El id se agrega sobre la respuesta que arma la clase base</td></tr>
+    <tr><td>7</td><td>El log de un fallo al procesar mostraba el mensaje de la excepción, que en la base puede traer datos de una fila</td><td>La auditoría de logs</td><td>Solo el tipo de la causa; el detalle queda en DEBUG</td></tr>
+    <tr><td>8</td><td>El broker no llegaba a «aplicación lista»: su runner bloqueaba el arranque</td><td>La revisión independiente del diff</td><td>Un hilo no daemon espera al broker</td></tr>
+    <tr><td>9</td><td>La caché de sesiones JMS era de 1: con envíos concurrentes, cada uno abría y cerraba una sesión</td><td>La revisión independiente del diff</td><td><code>spring.jms.cache.session-cache-size=10</code></td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 12 RÚBRICA ========================= -->
+<section id="rubrica">
+  <h2>Rúbrica y evidencia</h2>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Criterio</th><th>Pts</th><th>Evidencia</th></tr>
+    <tr><td>1</td><td>Todo lo funcional; la aplicación compila y corre sin errores</td><td>60</td><td>Reemplazo de REST por ActiveMQ y DLQ; build limpio en orden aleatorio; 77 / 77 chequeos con procesos reales</td></tr>
+    <tr><td>2</td><td>Código limpio (SOLID, KISS, DRY), patrones</td><td>10</td><td>Capas separadas; el puerto <code>TrainerWorkloadClient</code> con dos implementaciones; notificador con compensación; sin código muerto del <code>POST</code> ni del circuit breaker; sin imports sin usar en los 74 archivos tocados</td></tr>
+    <tr><td>3</td><td>Logging completo y sin datos sensibles</td><td>10</td><td>Cuatro niveles; <code>transactionId</code> en los dos logs; ningún secreto, token ni cuerpo de mensaje en los logs (chequeos de la sección K)</td></tr>
+    <tr><td>4</td><td>Tests con ≥ 80 % de líneas y FIRST</td><td>10</td><td>98,6 % – 100 %; orden aleatorio verificado; datos propios en cada test; un broker en un puerto libre por test</td></tr>
+    <tr><td>5</td><td>Específicos: errores de mensajes, perfiles, escalado, JSON, Spring (no primitivas JMS)</td><td>10</td><td>DLQ + reintentos + idempotencia; perfiles con su test; consumidores competidores y grupos; <code>MappingJackson2MessageConverter</code>; solo <code>JmsTemplate</code>, <code>@JmsListener</code> y el contenedor de Spring en el código de producción</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 13 EJECUTAR ========================= -->
+<section id="ejecutar">
+  <h2>Cómo ejecutarlo</h2>
+  <p>Hace falta JDK 21, Maven y <code>openssl</code> (Git Bash, Linux o macOS). No hay Docker: el broker es un jar más.</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c"># 1. Construir los jars (con los tests: mvn clean verify)</span>
+mvn clean package -DskipTests
+
+<span class="c"># 2. Secretos (nunca van en el repo)</span>
+export BROKER_PASSWORD="$(openssl rand -base64 24)"
+export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"
+
+<span class="c"># 3. Un servicio por terminal (el orden ya no es obligatorio)</span>
+java -jar message-broker/target/message-broker-1.0-SNAPSHOT.jar
+java -jar trainer-workload-service/target/trainer-workload-service-1.0-SNAPSHOT.jar
+java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar</pre></div>
+  <p>Para consultar las horas hace falta un token de servicio con permiso de lectura:</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>TOKEN=$(bash scripts/service-token.sh)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/trainer-workloads/Carlos.Diaz</pre></div>
+  <p>Y para verificar todo de punta a punta (broker, CRM y dos microservicios reales, unos 6–9 minutos):</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>bash scripts/verify-platform.sh</pre></div>
+  <div class="callout concept">
+    <span class="ttl">¿Y si quiero correr gym-crm solo?</span>
+    Con <code>--gymcrm.integration.workload.enabled=false --eureka.client.enabled=false</code> no pide broker ni <code>BROKER_PASSWORD</code>, como antes de estas tareas.
+  </div>
+</section>
+
+<!-- ========================= 14 DECISIONES ========================= -->
+<section id="decisiones">
+  <h2>Decisiones y límites</h2>
+  <ul>
+    <li><strong>El broker es ahora de lo que depende el CRM.</strong> Sin broker no se pueden agregar trainings ni borrar trainees con trainings (503). Es un solo broker y habla TCP plano en <code>localhost</code>; para alta disponibilidad hace falta más de uno (el transporte <code>failover</code> ya está soportado en <code>BROKER_URL</code>) y para una red real, TLS.</li>
+    <li><strong>No es una transacción distribuida</strong> (no existe una entre un broker y una base). Quedan dos ventanas chicas, documentadas y logueadas: un envío sin confirmación (504) puede dejar en la cola el aviso de un training que no existe (horas «fantasma»), y la propia compensación puede fallar.</li>
+    <li><strong>El envío ocurre con una conexión a la base tomada.</strong> Cada publicación retiene la conexión hasta el ack (hasta <code>send-timeout</code>), y borrar un trainee con N trainings hace N confirmaciones seguidas. Con el broker sano son milisegundos; con uno lento el pool de conexiones se agota antes que el tiempo: por eso el timeout es corto en prod (2 s).</li>
+    <li><strong>Entrega «al menos una vez»</strong>, no «exactamente una»: la idempotencia por <code>JMSMessageID</code> la hace efectiva para las horas.</li>
+    <li><strong>Una base por instancia</strong> y <code>processed_messages</code> que crece sin límite (acotada por la vida del proceso mientras la base sea en memoria).</li>
+    <li><strong>Eureka quedó informativo</strong>: los servicios siguen registrándose (lo entregado antes), pero ninguna llamada depende de él.</li>
+    <li>Quedaron fuera, por no ser parte de la consigna: consola web de ActiveMQ, TLS y Docker.</li>
+  </ul>
+</section>
+
+<!-- ========================= 15 REPASO ========================= -->
+<section id="repaso">
+  <h2>Preguntas de repaso</h2>
+  <p class="muted small">Tocá cada pregunta para ver la respuesta. Son las que fui dejando al final de cada etapa.</p>
+
+  <details><summary><span class="q">1.</span>¿Por qué una cola de mensajes muertos <em>por cola</em> en vez de la única que trae ActiveMQ?</summary>
+    <p>Porque con una DLQ compartida se mezclan los mensajes fallidos de todas las colas y no se sabe de dónde vienen. Con <code>DLQ.&lt;cola&gt;</code> cada cola tiene la suya, y un fallo en una no aparece en la de otra (un test lo verifica).</p></details>
+
+  <details><summary><span class="q">2.</span>Un mensaje persistente está en la cola y el broker se reinicia. ¿Qué pasa con él, y por qué nos sirve si el microservicio está caído?</summary>
+    <p>Sigue ahí: el broker lo escribió en disco (KahaDB) <em>antes</em> de confirmar. Eso permite que el CRM publique con el microservicio caído, y que el microservicio, al volver, procese lo acumulado incluso si entre medio se reinició el broker.</p></details>
+
+  <details><summary><span class="q">3.</span>¿Qué habría pasado en producción si el password llegara como <code>${BROKER_PASSWORD}</code> literal, y cómo lo evita el código?</summary>
+    <p>Spring Boot deja un placeholder sin resolver como texto, así que el servicio intentaría autenticarse con ese texto. Lo evitan dos cosas: <code>BrokerProperties</code> rechaza un password vacío o que empiece con <code>${</code>, y un validador de arranque en cada servicio corta antes de crear cualquier bean y nombra la variable que falta.</p></details>
+
+  <details><summary><span class="q">4.</span>¿Por qué se clasifica la falla según hasta dónde llegó el envío y no por el tipo de excepción? (pensá en un <code>SocketTimeoutException</code>)</summary>
+    <p>Porque el mismo tipo de excepción puede significar cosas opuestas: un <code>SocketTimeoutException</code> al <em>conectar</em> quiere decir «no salió nada», pero esperando el <em>ack</em> quiere decir «puede haber quedado en la cola». El cliente marca, dentro del post-procesador (que Spring llama cuando ya tiene conexión, sesión y productor), que el envío empezó: si falla sin esa marca, seguro no salió (503); con la marca, es ambiguo (504).</p></details>
+
+  <details><summary><span class="q">5.</span>Un aviso da 504 y la base hace rollback, pero el broker lo guardó igual. ¿Qué queda mal y por qué no se compensa a ciegas?</summary>
+    <p>El microservicio recibirá un aviso de un training que no existe (horas «fantasma»). No se compensa a ciegas porque, si el aviso <em>no</em> había llegado, el aviso inverso restaría horas que nunca se sumaron. Tampoco se reintenta, porque podría duplicarlo. Queda como <code>ERROR</code> («resultado desconocido») para revisarlo a mano.</p></details>
+
+  <details><summary><span class="q">6.</span>¿Qué garantiza <code>JMSXGroupID</code> con dos consumidores, y qué pasaría sin él con un <code>DELETE</code> que compensa a un <code>ADD</code>?</summary>
+    <p>Garantiza que todos los avisos de un trainer van al mismo consumidor y en orden. Sin él, el <code>DELETE</code> podría procesarse primero: como el trainer todavía no tiene fila, se ignora, y después el <code>ADD</code> deja minutos de más. El test de orden con 3 consumidores falla si se le saca el grupo.</p></details>
+
+  <details><summary><span class="q">7.</span>¿Por qué un mensaje inválido va directo a la DLQ y uno con falla pasajera se reintenta primero?</summary>
+    <p>Reintentar un mensaje inválido nunca lo arregla (solo ocupa un consumidor), mientras que una falla pasajera —la base que no respondió un segundo— sí puede resolverse al reintentar. Si se reintentaran los dos igual, el inválido gastaría reintentos para terminar en el mismo lugar.</p></details>
+
+  <details><summary><span class="q">8.</span>El microservicio aplica un aviso y se cae antes de confirmarle al broker. ¿Qué evita que las horas se cuenten dos veces?</summary>
+    <p>El broker reentrega el mensaje con el <em>mismo</em> <code>JMSMessageID</code>. Como el cambio de horas y la marca de ese id se confirmaron en la misma transacción, al reintentar la tabla <code>processed_messages</code> ya lo tiene y el aviso se ignora.</p></details>
+
+  <details><summary><span class="q">9.</span>¿Por qué el conversor exige el tipo <code>workloadUpdate</code> antes de leer el contenido?</summary>
+    <p>Porque el convertidor de Spring, ante un identificador que no está en su tabla, lo toma como el <strong>nombre de una clase</strong> y la instancia. Sin esa exigencia, quien publicara en la cola elegiría qué clase del classpath se construye. Lo encontró el fuzz de mensajes.</p></details>
+
+  <details><summary><span class="q">10.</span>En la verificación del reinicio del broker, el microservicio nuevo suma 50 minutos y no 140. ¿Por qué, si los avisos anteriores sí se habían procesado?</summary>
+    <p>Porque la base es H2 <em>en memoria</em>: las horas que había sumado la instancia anterior se perdieron cuando esa instancia murió. La nueva solo ve los avisos que le llegan ahora: el que había quedado guardado en el broker (30) y el que se publicó después (20).</p></details>
+
+  <details><summary><span class="q">11.</span>Si levantaras 3 instancias del microservicio con la base H2 actual, ¿qué punto de la rúbrica se rompería primero?</summary>
+    <p>Los datos: los consumidores escalan bien, pero cada trainer vive en la base de <em>una</em> instancia. Una consulta que cae en otra instancia daría 404, y si la instancia dueña se reinicia, el trainer pierde sus horas. Para escalar de verdad hace falta una base compartida.</p></details>
+
+  <details><summary><span class="q">12.</span>Con un pool de 20 conexiones y un timeout de envío de 2 s, ¿cuántos requests por segundo agotan el pool con el broker colgado?</summary>
+    <p>Cada request que publica retiene una conexión hasta 2 s, así que unos <strong>10 por segundo</strong> (20 conexiones ÷ 2 s) bastan para ocuparlas todas. Por eso el timeout es corto en producción.</p></details>
+</section>
+
+<footer>
+  <p>Proyecto: <code>gym-platform</code> · construido sobre el commit <code>a085572</code> en <code>main</code> · 887 tests · 77/77 chequeos de punta a punta. Para el detalle técnico completo, ver el <a href="../README.md"><code>README.md</code> de la raíz</a>. La explicación de la tarea anterior está en <a href="explicacion-microservicios.html"><code>explicacion-microservicios.html</code></a>.</p>
+</footer>
+
+</div></main>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  try { var saved = localStorage.getItem('msg-theme'); if (saved) root.setAttribute('data-theme', saved); } catch (e) {}
+
+  function toggleTheme() {
+    var cur = root.getAttribute('data-theme');
+    if (!cur) cur = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('msg-theme', next); } catch (e) {}
+  }
+  document.getElementById('themeBtn').addEventListener('click', toggleTheme);
+  document.getElementById('themeBtnTop').addEventListener('click', toggleTheme);
+
+  var body = document.body;
+  document.getElementById('menuBtn').addEventListener('click', function () { body.classList.toggle('nav-open'); });
+  document.getElementById('scrim').addEventListener('click', function () { body.classList.remove('nav-open'); });
+  document.querySelectorAll('.toc a').forEach(function (a) { a.addEventListener('click', function () { body.classList.remove('nav-open'); }); });
+
+  var bar = document.getElementById('progress');
+  function onScroll() {
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h > 0 ? (window.scrollY / h) * 100 : 0) + '%';
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  var links = {};
+  document.querySelectorAll('.toc a').forEach(function (a) { links[a.getAttribute('href').slice(1)] = a; });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting && links[en.target.id]) {
+          Object.keys(links).forEach(function (k) { links[k].classList.remove('active'); });
+          links[en.target.id].classList.add('active');
+        }
+      });
+    }, { rootMargin: '-15% 0px -75% 0px' });
+    document.querySelectorAll('main section[id]').forEach(function (s) { io.observe(s); });
+  }
+
+  document.querySelectorAll('.code .copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.parentNode.querySelector('pre').innerText;
+      var done = function () { btn.textContent = '¡Copiado!'; setTimeout(function () { btn.textContent = 'Copiar'; }, 1500); };
+      try { navigator.clipboard.writeText(text).then(done, function () {}); } catch (e) {}
+    });
+  });
+})();
+</script>
+</body>
+</html>
