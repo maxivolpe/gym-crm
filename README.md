@@ -460,7 +460,9 @@ MONGODB_TEST_URI=mongodb://localhost:27017 mvn -pl trainer-workload-service test
   autenticacion (el enunciado no lo pide).
 - **Eureka quedo como pieza informativa.** Los servicios siguen registrandose (lo entregado en `Task_Microservices`), pero
   ninguna llamada depende de el.
-- **Explicaciones.** [`docs/explicacion-mensajeria.html`](docs/explicacion-mensajeria.html) explica esta tarea paso a paso.
+- **Explicaciones.** [`docs/explicacion-nosql.html`](docs/explicacion-nosql.html) explica `Task_NoSQL`: primero que es NoSQL y
+  los conceptos de MongoDB que se usaron, y despues como se reflejaron en el proyecto.
+  [`docs/explicacion-mensajeria.html`](docs/explicacion-mensajeria.html) explica `Task_Messaging` paso a paso.
   [`docs/explicacion-microservicios.html`](docs/explicacion-microservicios.html) describe la integracion de
   `Task_Microservices` (HTTP + circuit breaker), que esta reemplazada por la de este README.
 

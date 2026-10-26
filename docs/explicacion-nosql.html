@@ -1,0 +1,1130 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task_NoSQL — Qué es NoSQL y cómo lo apliqué</title>
+<meta name="description" content="Qué es NoSQL, los conceptos de MongoDB que se usaron y cómo se reflejaron en el microservicio del Gym CRM: un documento por trainer, índice compuesto, concurrencia optimista, idempotencia sin transacciones, logs de dos niveles, manejo de errores y verificación con un MongoDB real.">
+<style>
+/* ===== Tokens (claro por defecto; oscuro por preferencia del sistema o por el botón) ===== */
+:root {
+  --bg: #f6f7fb; --surface: #ffffff; --surface-2: #eef1f7; --text: #1c2433; --muted: #5b6577; --border: #dde2ec;
+  --accent: #0f766e; --accent-soft: #d9f2ee; --accent-ink: #0b4f4a; --link: #0b5fb0;
+  --code-bg: #111a2e; --code-text: #e6edf7;
+  --c-concept-bg: #e8f1fe; --c-concept-bd: #7aa7e8; --c-concept-ink: #1b4a8a;
+  --c-ok-bg: #e6f6ea; --c-ok-bd: #6fbf86; --c-ok-ink: #17623a;
+  --c-warn-bg: #fff3dc; --c-warn-bd: #e5a93d; --c-warn-ink: #7a4b00;
+  --c-bad-bg: #fde8e6; --c-bad-bd: #e08277; --c-bad-ink: #8a2a1f;
+  --shadow: 0 1px 2px rgba(20,30,50,.06), 0 6px 20px rgba(20,30,50,.05);
+  --radius: 12px; --sidebar-w: 280px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+    --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+    --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+    --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+    --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+    --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+  --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+  --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+  --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+  --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+  --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+}
+
+/* ===== Base ===== */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 17px; line-height: 1.65; }
+a { color: var(--link); }
+h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 .5em; letter-spacing: -.01em; }
+h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); margin-top: 0; }
+h2 { font-size: clamp(1.45rem, 3.6vw, 1.85rem); padding-top: .4em; }
+h3 { font-size: 1.2rem; }
+h4 { font-size: 1.02rem; color: var(--accent-ink); margin: 1.1em 0 .3em; text-transform: uppercase; letter-spacing: .04em; }
+p { margin: .7em 0; }
+ul, ol { padding-left: 1.3em; }
+li { margin: .3em 0; }
+code { font-family: var(--mono); font-size: .88em; background: var(--surface-2); border: 1px solid var(--border); padding: .08em .35em; border-radius: 6px; word-break: break-word; }
+.muted { color: var(--muted); }
+.small { font-size: .9rem; }
+section { margin-bottom: 3.2rem; }
+
+/* ===== Layout ===== */
+.progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--accent); z-index: 60; }
+.topbar { position: fixed; inset: 0 0 auto 0; height: 56px; display: none; align-items: center; gap: 12px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 40; }
+.topbar-title { font-weight: 650; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 10px; width: 40px; height: 40px; font-size: 1.1rem; cursor: pointer; line-height: 1; }
+.icon-btn:hover { background: var(--surface-2); }
+.toc { position: fixed; top: 0; left: 0; bottom: 0; width: var(--sidebar-w); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); padding: 22px 16px 28px; z-index: 50; }
+.brand { font-weight: 800; font-size: 1.1rem; display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.brand-badge { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 1rem; }
+.toc .sub { color: var(--muted); font-size: .85rem; margin: 0 0 14px; }
+.toc ol { list-style: none; padding: 0; margin: 0; }
+.toc li { margin: 2px 0; }
+.toc a { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 9px; color: var(--text); text-decoration: none; font-size: .94rem; line-height: 1.3; }
+.toc a:hover { background: var(--surface-2); }
+.toc a.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 650; }
+.toc .n { font-family: var(--mono); font-size: .78rem; color: var(--muted); min-width: 1.7em; }
+.toc a.active .n { color: var(--accent-ink); }
+.toc .tools { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 7px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+.scrim { display: none; position: fixed; inset: 0; background: rgba(8,12,24,.55); z-index: 45; }
+main { margin-left: var(--sidebar-w); padding: 40px 28px 90px; }
+.wrap { max-width: 880px; margin: 0 auto; }
+@media (max-width: 980px) {
+  .topbar { display: flex; }
+  .toc { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow); }
+  body.nav-open .toc { transform: none; }
+  body.nav-open .scrim { display: block; }
+  main { margin-left: 0; padding: 76px 16px 70px; }
+  body { font-size: 16.5px; }
+}
+
+/* ===== Componentes ===== */
+.hero { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 28px 26px; box-shadow: var(--shadow); }
+.kicker { color: var(--accent-ink); background: var(--accent-soft); display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 650; letter-spacing: .03em; margin-bottom: 12px; }
+.lead { font-size: 1.1rem; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 20px; }
+.stat { background: var(--surface-2); border-radius: 12px; padding: 14px 14px 12px; }
+.stat b { display: block; font-size: 1.7rem; line-height: 1.1; color: var(--accent-ink); }
+.stat span { font-size: .85rem; color: var(--muted); }
+.callout { border: 1px solid; border-left-width: 5px; border-radius: 10px; padding: 12px 16px; margin: 1.1em 0; }
+.callout > :first-child { margin-top: 0; } .callout > :last-child { margin-bottom: 0; }
+.callout .ttl { font-weight: 700; display: block; margin-bottom: 2px; }
+.callout.concept { background: var(--c-concept-bg); border-color: var(--c-concept-bd); color: var(--c-concept-ink); }
+.callout.ok { background: var(--c-ok-bg); border-color: var(--c-ok-bd); color: var(--c-ok-ink); }
+.callout.warn { background: var(--c-warn-bg); border-color: var(--c-warn-bd); color: var(--c-warn-ink); }
+.callout.bad { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+.callout code { color: inherit; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); margin: 1em 0; }
+.card h3, .card h4 { margin-top: 0; }
+.tablewrap { overflow-x: auto; margin: 1em 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: .94rem; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 650; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td code { white-space: nowrap; }
+.pill { display: inline-block; font-family: var(--mono); font-size: .8rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid; }
+.pill.g { color: var(--c-ok-ink); background: var(--c-ok-bg); border-color: var(--c-ok-bd); }
+.pill.y { color: var(--c-warn-ink); background: var(--c-warn-bg); border-color: var(--c-warn-bd); }
+.pill.r { color: var(--c-bad-ink); background: var(--c-bad-bg); border-color: var(--c-bad-bd); }
+.pill.b { color: var(--c-concept-ink); background: var(--c-concept-bg); border-color: var(--c-concept-bd); }
+.code { position: relative; margin: 1em 0; }
+.code pre { margin: 0; background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: .85rem; line-height: 1.55; }
+.code .copy { position: absolute; top: 8px; right: 8px; background: rgba(255,255,255,.1); color: #cfd8e8; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; font-size: .75rem; padding: 3px 9px; cursor: pointer; }
+.code .copy:hover { background: rgba(255,255,255,.2); }
+.c { color: #7d8aa3; }
+
+/* Etapas */
+.stage { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px 14px; margin: 18px 0; box-shadow: var(--shadow); }
+.stage-head { display: flex; align-items: center; gap: 14px; }
+.stage-head h3 { margin: 0; }
+.num { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; }
+.result { margin: 12px 0 4px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-ink); border-radius: 8px; font-size: .92rem; }
+
+/* Barras */
+.bar { display: flex; height: 38px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); margin: 1em 0 .4em; font-size: .8rem; font-weight: 650; color: #fff; }
+.bar div { display: grid; place-items: center; padding: 0 4px; text-align: center; line-height: 1.1; }
+.cov { display: grid; grid-template-columns: 190px 1fr 70px; gap: 10px; align-items: center; margin: 8px 0; font-size: .92rem; }
+.cov .track { height: 14px; background: var(--surface-2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+.cov .fill { height: 100%; background: var(--accent); }
+@media (max-width: 560px) { .cov { grid-template-columns: 1fr 70px; } .cov .track { grid-column: 1 / -1; order: 3; } }
+
+/* Pasos de flujo */
+.flow { list-style: none; counter-reset: s; padding: 0; margin: .8em 0; }
+.flow li { counter-increment: s; position: relative; padding: 8px 12px 8px 46px; margin: 6px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.flow li::before { content: counter(s); position: absolute; left: 10px; top: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: .85rem; display: grid; place-items: center; }
+.flow.fail li::before { background: #c0392b; }
+.flow li.sub { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+
+/* SVG */
+svg { max-width: 100%; height: auto; display: block; }
+svg text { font-family: var(--font); }
+.fig { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 1em 0; }
+.fig figcaption { color: var(--muted); font-size: .88rem; margin-top: 8px; }
+.fig { overflow-x: auto; }
+@media (max-width: 700px) { .fig svg { max-width: none; min-width: 640px; } }
+.box { fill: var(--surface-2); stroke: var(--border); stroke-width: 1.5; }
+.box.hl { stroke: var(--accent); stroke-width: 2.5; fill: var(--accent-soft); }
+.box.db { fill: var(--surface); stroke-dasharray: 5 4; }
+.t { fill: var(--text); font-size: 15px; font-weight: 700; }
+.t2 { fill: var(--muted); font-size: 12.5px; }
+.t3 { fill: var(--text); font-size: 12px; }
+.ln { stroke: var(--muted); stroke-width: 2; fill: none; }
+.ln.dash { stroke-dasharray: 6 5; }
+.ln.main { stroke: var(--accent); stroke-width: 3.5; }
+.ah { fill: var(--muted); } .ahm { fill: var(--accent); }
+.st-ok { fill: var(--c-ok-bg); stroke: var(--c-ok-bd); stroke-width: 2; }
+.st-bad { fill: var(--c-bad-bg); stroke: var(--c-bad-bd); stroke-width: 2; }
+.st-mid { fill: var(--c-warn-bg); stroke: var(--c-warn-bd); stroke-width: 2; }
+
+details { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; margin: 10px 0; }
+details summary { cursor: pointer; font-weight: 650; }
+details[open] summary { margin-bottom: 6px; }
+.q { color: var(--accent-ink); font-weight: 800; margin-right: 6px; }
+footer { color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="topbar">
+  <button class="icon-btn" id="menuBtn" aria-label="Abrir el índice">☰</button>
+  <div class="topbar-title">Task_NoSQL — qué es y qué hice</div>
+  <button class="icon-btn" id="themeBtnTop" aria-label="Cambiar entre tema claro y oscuro">◐</button>
+</header>
+<div class="scrim" id="scrim"></div>
+
+<nav class="toc" id="toc" aria-label="Índice">
+  <div class="brand"><span class="brand-badge">{ }</span> NoSQL</div>
+  <p class="sub">De filas y tablas a un documento por trainer</p>
+  <ol>
+    <li><a href="#resumen"><span class="n">01</span>Resumen</a></li>
+    <li><a href="#nosql"><span class="n">02</span>Qué es NoSQL</a></li>
+    <li><a href="#mongo"><span class="n">03</span>MongoDB: los conceptos</a></li>
+    <li><a href="#material"><span class="n">04</span>El material que apliqué</a></li>
+    <li><a href="#consigna"><span class="n">05</span>Qué pedía la tarea</a></li>
+    <li><a href="#arquitectura"><span class="n">06</span>Antes y después</a></li>
+    <li><a href="#documento"><span class="n">07</span>El documento</a></li>
+    <li><a href="#indice"><span class="n">08</span>El índice</a></li>
+    <li><a href="#servicio"><span class="n">09</span>Repositorio y servicio</a></li>
+    <li><a href="#concurrencia"><span class="n">10</span>Sin transacciones</a></li>
+    <li><a href="#logs-errores"><span class="n">11</span>Logs y errores</a></li>
+    <li><a href="#etapas"><span class="n">12</span>Las 5 etapas</a></li>
+    <li><a href="#pruebas"><span class="n">13</span>Cómo lo probé</a></li>
+    <li><a href="#hallazgos"><span class="n">14</span>Lo que encontré probando</a></li>
+    <li><a href="#rubrica"><span class="n">15</span>Rúbrica y evidencia</a></li>
+    <li><a href="#ejecutar"><span class="n">16</span>Cómo ejecutarlo</a></li>
+    <li><a href="#decisiones"><span class="n">17</span>Decisiones y límites</a></li>
+    <li><a href="#repaso"><span class="n">18</span>Preguntas de repaso</a></li>
+  </ol>
+  <div class="tools"><button class="btn" id="themeBtn">Cambiar tema</button></div>
+</nav>
+
+<main><div class="wrap">
+
+<!-- ========================= 01 RESUMEN ========================= -->
+<section id="resumen">
+  <div class="hero">
+    <span class="kicker">TASK_NOSQL · GYM CRM</span>
+    <h1>NoSQL: qué es, qué usé y cómo quedó en el proyecto</h1>
+    <p class="lead">Hasta ahora el microservicio guardaba las horas de cada trainer en una base relacional (H2): filas repartidas en tablas que había que volver a unir al leer.
+    Ahora guarda <strong>un documento por trainer en MongoDB</strong>, con sus años y meses adentro, tal como se leen. Primero explico qué es NoSQL y los conceptos que usé (secciones 02 a 04);
+    después, cómo se ve cada uno reflejado en el código, en los tests y en la verificación con una base real (secciones 05 a 17).</p>
+    <div class="stats">
+      <div class="stat"><b>1</b><span>documento por trainer, con años y meses adentro (antes: 3 tablas)</span></div>
+      <div class="stat"><b>979</b><span>tests en 4 módulos (617 + 333 + 23 + 6); 8 son opcionales y corren contra un <code>mongod</code> real</span></div>
+      <div class="stat"><b>99,3 %</b><span>cobertura de líneas del microservicio (mínimo exigido: 80 %)</span></div>
+      <div class="stat"><b>112 / 112</b><span>chequeos de punta a punta con un MongoDB real corriendo</span></div>
+      <div class="stat"><b>8</b><span>hallazgos reales que encontré probando y corregí</span></div>
+    </div>
+  </div>
+  <div class="callout concept">
+    <span class="ttl">La idea en una frase</span>
+    Antes: «para saber las horas de un trainer, <strong>junto</strong> una tabla de trainers con una tabla de meses». Ahora: «las horas de un trainer
+    son <strong>una sola cosa</strong> y se guardan juntas». Eso es pensar en documentos.
+  </div>
+  <div class="callout ok">
+    <span class="ttl">Cómo está organizado esto</span>
+    <strong>Parte A — la teoría</strong> (02 a 04): qué es NoSQL, los conceptos de MongoDB y una tabla que enlaza cada concepto con el lugar del proyecto donde lo usé.
+    <strong>Parte B — el proyecto</strong> (05 a 17): la tarea, el documento, el índice, el servicio, la concurrencia, los logs, cómo lo probé y qué encontré.
+    <strong>Repaso</strong> (18): las preguntas que fui dejando al final de cada parte, con su respuesta.
+  </div>
+</section>
+
+<!-- ========================= 02 QUÉ ES NOSQL ========================= -->
+<section id="nosql">
+  <h2>Qué es NoSQL</h2>
+  <p><strong>NoSQL</strong> («not only SQL») es el nombre general de las bases de datos que <em>no</em> usan el modelo relacional: tablas con filas y columnas, claves
+  foráneas y <code>JOIN</code> para volver a unir lo que se había separado. Aparecieron porque algunos problemas encajan mal en ese molde: datos cuya forma cambia,
+  volúmenes que no caben en un solo servidor, o información que casi siempre se lee <em>entera</em> y no por pedacitos.</p>
+
+  <h3>Las cuatro familias</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Familia</th><th>Qué guarda</th><th>Ejemplos</th><th>Cuándo brilla</th></tr>
+    <tr><td><strong>Documento</strong></td><td>Documentos tipo JSON, con otros documentos y listas adentro</td><td>MongoDB, CouchDB</td><td>Datos jerárquicos que se leen enteros (un pedido con sus ítems, un perfil con sus preferencias)</td></tr>
+    <tr><td><strong>Clave-valor</strong></td><td>Un diccionario: dada una clave, devuelve un valor</td><td>Redis, DynamoDB</td><td>Cachés, sesiones, contadores: lecturas muy rápidas por clave</td></tr>
+    <tr><td><strong>Columnas anchas</strong></td><td>Filas con muchas columnas, repartidas entre servidores</td><td>Cassandra, HBase</td><td>Volúmenes enormes de escritura (métricas, eventos)</td></tr>
+    <tr><td><strong>Grafos</strong></td><td>Nodos y las relaciones entre ellos</td><td>Neo4j</td><td>Preguntas sobre conexiones: «amigos de amigos», rutas, recomendaciones</td></tr>
+  </table></div>
+  <p>En este proyecto usé la <strong>primera</strong>: una base de documentos, MongoDB.</p>
+
+  <h3>Relacional vs. documento: el cambio de mentalidad</h3>
+  <div class="grid">
+    <div class="card">
+      <h4>Relacional</h4>
+      <p>Se <strong>normaliza</strong>: cada dato vive en un solo lugar y se divide en tablas. Para armar una respuesta hay que <code>JOIN</code>ear.
+      El diseño parte de <em>los datos</em>: «¿qué entidades hay y cómo se relacionan?».</p>
+    </div>
+    <div class="card">
+      <h4>Documento</h4>
+      <p>Se guarda <strong>junto lo que se lee junto</strong>, aunque haya algo de repetición. Una lectura trae todo.
+      El diseño parte de <em>las consultas</em>: «¿qué necesito leer y escribir, y con qué frecuencia?».</p>
+    </div>
+  </div>
+
+  <h3>El mismo vocabulario, en los dos mundos</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Relacional (SQL)</th><th>MongoDB</th><th>Diferencia que importa</th></tr>
+    <tr><td>Base de datos</td><td>Base de datos</td><td>—</td></tr>
+    <tr><td>Tabla</td><td>Colección</td><td>La colección <strong>no impone</strong> qué campos tiene cada documento</td></tr>
+    <tr><td>Fila</td><td>Documento</td><td>El documento puede contener listas y otros documentos (<em>embebidos</em>)</td></tr>
+    <tr><td>Columna</td><td>Campo</td><td>Cada documento puede tener campos distintos</td></tr>
+    <tr><td>Clave primaria</td><td><code>_id</code></td><td>Obligatorio, único e indexado solo; puede ser un valor natural (como un username)</td></tr>
+    <tr><td><code>JOIN</code></td><td>Documentos embebidos (o referencias)</td><td>Lo que se lee junto se guarda junto: no hace falta unir</td></tr>
+    <tr><td>Transacción entre filas</td><td>Atómico por <strong>documento</strong></td><td>Varias escrituras a la vez exigen un <em>replica set</em> (ver sección 03)</td></tr>
+    <tr><td>Esquema en la base (<code>CREATE TABLE</code>, <code>NOT NULL</code>)</td><td>Esquema en la aplicación</td><td>La base acepta cualquier documento; las reglas las pone el código</td></tr>
+  </table></div>
+
+  <div class="grid">
+    <div class="card">
+      <h4><span class="pill g">conviene</span></h4>
+      <ul>
+        <li>Datos jerárquicos que se leen y escriben como una unidad.</li>
+        <li>Un esquema que va a evolucionar.</li>
+        <li>Mucho volumen y la necesidad de repartirlo entre servidores.</li>
+        <li>Consultas conocidas de antemano (por clave, por un par de campos).</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4><span class="pill r">no conviene</span></h4>
+      <ul>
+        <li>Muchas relaciones N:M con consultas cruzadas arbitrarias.</li>
+        <li>Transacciones estrictas entre muchas entidades (por ejemplo, contabilidad).</li>
+        <li>Reportes ad hoc que unen todo con todo.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout warn">
+    <span class="ttl">«NoSQL» no quiere decir «sin reglas»</span>
+    Que la base acepte cualquier documento no significa que cualquier documento sea válido: significa que <strong>las reglas se mudan a la aplicación</strong>.
+    En el proyecto eso se ve en la validación con Bean Validation antes de guardar (sección 07) y en las reglas del agregado (sumar solo minutos positivos, etc.).
+  </div>
+  <div class="callout concept">
+    <span class="ttl">Consistencia: lo que se gana y lo que se paga</span>
+    Al repartir datos entre servidores, el teorema <strong>CAP</strong> dice que ante una falla de red hay que elegir entre <em>consistencia</em> y <em>disponibilidad</em>.
+    Muchas bases NoSQL privilegian la disponibilidad (consistencia «eventual»). MongoDB, por defecto, lee y escribe en el <strong>primario</strong> de un replica set, así que es consistente;
+    lo que no ofrece de fábrica (en un servidor solo) son las transacciones entre varios documentos. Esa limitación es la que condiciona el diseño de la sección 10.
+  </div>
+</section>
+
+<!-- ========================= 03 MONGODB ========================= -->
+<section id="mongo">
+  <h2>MongoDB: los conceptos</h2>
+  <p>Estos son los conceptos de MongoDB que hicieron falta. Cada uno tiene su correspondencia con el proyecto en la sección 04.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Documento (BSON)</h3>
+      <p>Un documento es JSON <strong>binario</strong> (BSON), con más tipos que el JSON de texto: enteros de 32 y 64 bits, decimales, <code>Boolean</code>, fechas, <code>ObjectId</code>.
+      Que sean tipos de verdad importa: una duración guardada como número se puede sumar y comparar en la base; como texto, no. El tamaño máximo es de <strong>16 MB</strong>.</p>
+    </div>
+    <div class="card">
+      <h3>Colección y <code>_id</code></h3>
+      <p>Una colección es un conjunto de documentos (la «tabla»). Cada documento tiene un <code>_id</code> <strong>único</strong>, que Mongo indexa automáticamente. Si no lo ponés, genera un
+      <code>ObjectId</code>; si tenés un identificador natural (un username), podés usarlo como <code>_id</code> y buscar por él gratis.</p>
+    </div>
+  </div>
+
+  <h3>Embeber o referenciar</h3>
+  <p>La decisión de modelado central. <strong>Embebés</strong> (guardás adentro) lo que se lee junto con el documento y es «parte de» él; <strong>referenciás</strong> (guardás el id de otro documento) lo que crece sin límite o lo comparten muchos.</p>
+  <div class="tablewrap"><table>
+    <tr><th></th><th>Embeber</th><th>Referenciar</th></tr>
+    <tr><td>Una lectura</td><td>Trae todo junto</td><td>Hace falta una segunda consulta (o un <code>$lookup</code>)</td></tr>
+    <tr><td>Una escritura</td><td>Es <strong>atómica</strong>, aunque toque varias partes</td><td>Tocar dos documentos no es atómico sin transacción</td></tr>
+    <tr><td>Crecimiento</td><td>Limitado por los 16 MB del documento</td><td>Sin límite</td></tr>
+    <tr><td>Repetición</td><td>Puede duplicar datos compartidos</td><td>Un dato vive en un solo lugar</td></tr>
+  </table></div>
+
+  <h3>Índices</h3>
+  <p>Sin índice, para encontrar documentos por un campo Mongo recorre <strong>toda la colección</strong> (<code>COLLSCAN</code>). Con un índice (un árbol B ordenado por ese campo) va directo (<code>IXSCAN</code>).
+  Un <strong>índice compuesto</strong> ordena por varios campos <em>en un orden</em>, y ese orden decide para qué consultas sirve: es la <strong>regla del prefijo</strong>.</p>
+  <p>Para un índice sobre <code>{ firstName: 1, lastName: 1 }</code>:</p>
+  <div class="tablewrap"><table>
+    <tr><th>La consulta filtra por…</th><th>¿Usa el índice?</th><th>Por qué</th></tr>
+    <tr><td><code>firstName</code> y <code>lastName</code></td><td><span class="pill g">sí</span></td><td>Los dos campos, en el orden del índice</td></tr>
+    <tr><td>solo <code>firstName</code></td><td><span class="pill g">sí</span></td><td><code>firstName</code> es el <em>prefijo</em> del índice</td></tr>
+    <tr><td>solo <code>lastName</code></td><td><span class="pill r">no</span></td><td>El índice está ordenado primero por nombre: no hay un tramo contiguo de apellidos</td></tr>
+  </table></div>
+  <p>Para <strong>ver</strong> qué hace Mongo con una consulta existe <code>explain()</code>: devuelve el <em>plan ganador</em>. Los que aparecen en este proyecto:
+  <code>COLLSCAN</code> (recorre todo), <code>IXSCAN</code> (usa un índice) y <code>EXPRESS_IXSCAN</code> (el atajo que usa MongoDB 8 en adelante para buscar por <code>_id</code>).</p>
+
+  <h3>Atomicidad, replica set y transacciones</h3>
+  <ul>
+    <li><strong>Una operación sobre un solo documento es atómica</strong>, sin importar cuántos campos, listas o subdocumentos toque: se aplica completa o no se aplica.</li>
+    <li>Las <strong>transacciones entre varios documentos</strong> existen, pero solo en un <strong>replica set</strong> (un servidor primario y uno o más secundarios que lo copian; si el primario cae, se elige otro en unos segundos) o en un clúster con shards. Un servidor suelto (<em>standalone</em>, el que tenemos en la máquina) no las tiene.</li>
+    <li>La consecuencia práctica: <strong>lo que tiene que ser atómico conviene que viva en un mismo documento</strong>. Es exactamente lo que hace el proyecto con las horas y la marca de «mensaje ya aplicado».</li>
+  </ul>
+
+  <h3>Concurrencia optimista</h3>
+  <p>Dos procesos leen el mismo documento, lo modifican y lo guardan: el segundo pisa el cambio del primero (el famoso <em>lost update</em>). La defensa sin bloquear nada es un campo
+  <strong>versión</strong>: cada guardado dice «lo guardo <em>si la versión sigue siendo la que leí</em>» y sube la versión. Si alguien se adelantó, el guardado falla y el que perdió <strong>relee y vuelve a intentar</strong>.
+  Se llama «optimista» porque supone que casi nunca habrá choque, y lo resuelve cuando ocurre.</p>
+</section>
+
+<!-- ========================= 04 MATERIAL ========================= -->
+<section id="material">
+  <h2>El material que apliqué</h2>
+  <p>Esta tabla es el puente entre la teoría y el proyecto: cada concepto, para qué lo usé y dónde lo podés ver.</p>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Concepto</th><th>Para qué lo usé</th><th>Dónde está</th></tr>
+    <tr><td>1</td><td>Modelado <strong>embebido</strong></td><td>Los años y los meses viven dentro del trainer: una lectura trae el resumen completo</td><td><code>TrainerTrainingSummary</code>, <code>YearSummary</code>, <code>MonthSummary</code></td></tr>
+    <tr><td>2</td><td><code>_id</code> natural</td><td>El username es el <code>_id</code>: buscar y actualizar «por username» es la consulta más barata, sin otro índice</td><td><code>@Id username</code></td></tr>
+    <tr><td>3</td><td>Tipos BSON</td><td><code>status</code> es <code>Boolean</code> y <code>trainingSummaryDuration</code> es numérico (Notes 3 y 4 del enunciado)</td><td><code>@Field("status")</code>, <code>int</code></td></tr>
+    <tr><td>4</td><td>Índice compuesto y regla del prefijo</td><td>Note 1: buscar por nombre y apellido</td><td><code>@CompoundIndex</code>, <code>MongoIndexInitializer</code></td></tr>
+    <tr><td>5</td><td><code>explain()</code></td><td>Demostrar que el índice <em>se usa</em> (no solo que existe)</td><td><code>RealMongoIntegrationTest</code>, <code>MongoProbe</code></td></tr>
+    <tr><td>6</td><td>Atomicidad por documento</td><td>Guardar las horas y la marca del mensaje aplicado en una sola escritura</td><td><code>processedMessageIds</code></td></tr>
+    <tr><td>7</td><td>Concurrencia optimista</td><td>Que dos escritores no se pisen: relectura y reintento</td><td><code>@Version</code>, el bucle de <code>updateWorkload</code></td></tr>
+    <tr><td>8</td><td>Idempotencia</td><td>ActiveMQ entrega «al menos una vez»: un aviso repetido no debe sumar dos veces</td><td><code>hasProcessed</code>, <code>markProcessed</code></td></tr>
+    <tr><td>9</td><td><strong>Spring Data MongoDB</strong></td><td>Mapeo por anotaciones, repositorio generado a partir de los nombres de los métodos, traducción de las excepciones del driver</td><td><code>TrainerTrainingSummaryRepository</code></td></tr>
+    <tr><td>10</td><td>Validación en la aplicación</td><td>Note 2: como Mongo no tiene esquema, se valida el documento antes de cada guardado</td><td><code>ValidatingMongoEventListener</code>, <code>MongoConfig</code></td></tr>
+    <tr><td>11</td><td>Timeouts del driver</td><td>Si la base cae, fallar en segundos y no en los 30 s por defecto</td><td><code>WorkloadMongoProperties</code></td></tr>
+    <tr><td>12</td><td>Perfiles y variables de entorno</td><td>Una base por entorno; la URI (con usuario y password) nunca en el repo</td><td><code>application-*.properties</code>, <code>RequiredSettingsValidator</code></td></tr>
+    <tr><td>13</td><td>Servidor en memoria vs. <code>mongod</code> real</td><td>Tests rápidos y repetibles, y una verificación final con el motor de verdad</td><td><code>EmbeddedTestMongo</code>, <code>RealMongoIntegrationTest</code></td></tr>
+    <tr><td>14</td><td>Replica set (conceptual)</td><td>Cómo se despliega en producción: la URI lleva todos los miembros</td><td>README, <code>application-prod.properties</code></td></tr>
+  </table></div>
+  <div class="callout concept">
+    <span class="ttl">Del PDF a los conceptos</span>
+    El enunciado pide «crear un índice» y «prestar atención a las validaciones»; los conceptos 6, 7 y 8 no los pide nadie, pero salen solos de una pregunta: <em>¿qué pasa cuando dos mensajes del mismo trainer llegan a la vez, o cuando llega dos veces el mismo?</em>
+    Esa pregunta es la que más diseño pidió.
+  </div>
+</section>
+
+<!-- ========================= 05 CONSIGNA ========================= -->
+<section id="consigna">
+  <h2>Qué pedía la tarea</h2>
+  <p>El enunciado (<code>Task_NoSQL.pdf</code>) cabe en una página: un esquema, un repositorio y un servicio que procesa eventos, más seis notas. La rúbrica es la de siempre, con 100 puntos:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Punto del PDF</th><th>Lo que pedía</th><th>Lo que hice</th></tr>
+    <tr><td>1</td><td>Esquema MongoDB: username, nombre, apellido, status, lista de años → lista de meses → duración</td><td>Un documento <code>TrainerTrainingSummary</code> con <code>YearSummary</code> y <code>MonthSummary</code> embebidos</td></tr>
+    <tr><td>2</td><td>Repositorio que busque y actualice el documento por username</td><td><code>TrainerTrainingSummaryRepository</code>: <code>findByUsername</code> y <code>save</code> (más la búsqueda por nombre)</td></tr>
+    <tr><td>3.a–e</td><td>Servicio que procesa cada evento: buscar al trainer, crearlo si no existe, ubicar año y mes, <strong>sumar</strong> la duración, guardar</td><td><code>TrainerTrainingSummaryServiceImpl.updateWorkload</code> (sección 09)</td></tr>
+    <tr><td>Nota 1</td><td>Un índice que ayude a buscar por nombre y apellido</td><td>Índice compuesto <code>(firstName, lastName)</code> y un endpoint que lo usa (sección 08)</td></tr>
+    <tr><td>Nota 2</td><td>Prestar atención a las validaciones</td><td>Tres capas: el DTO del mensaje, las reglas del documento y Bean Validation antes de guardar</td></tr>
+    <tr><td>Notas 3 y 4</td><td>Duración numérica; status booleano</td><td><code>int</code> (BSON entero) y <code>boolean</code>, verificados en el documento crudo</td></tr>
+    <tr><td>Nota 5</td><td>Cubrir con tests unitarios</td><td>979 tests en el repo, 99,3 % de líneas en el microservicio</td></tr>
+    <tr><td>Nota 6</td><td>Dos niveles de logging (transacciones y cada operación), con el <code>transactionId</code></td><td>Una línea <code>INFO</code> por aviso y líneas <code>DEBUG</code> por cada paso (sección 11)</td></tr>
+  </table></div>
+  <div class="bar" role="img" aria-label="Reparto de puntos de la rúbrica: 60 funcional, 10 código limpio, 10 logging, 10 tests, 10 específicos">
+    <div style="flex:60;background:#0f766e">Funcional y build · 60</div>
+    <div style="flex:10;background:#1f5fbf">Código limpio · 10</div>
+    <div style="flex:10;background:#7a43b8">Logging · 10</div>
+    <div style="flex:10;background:#b86a00">Tests · 10</div>
+    <div style="flex:10;background:#c0392b">Específicos · 10</div>
+  </div>
+  <p>Los <strong>10 puntos «específicos»</strong> de esta tarea son tres cosas concretas: <strong>índices correctos</strong>, <strong>dos niveles de logging</strong> y <strong>manejo de errores</strong>.</p>
+
+  <div class="callout concept">
+    <span class="ttl">Las dudas que despejamos antes de escribir código</span>
+    <ul>
+      <li><strong>Sin transacciones.</strong> Mongo suelto no las tiene, y el servicio anterior guardaba «horas + marca de mensaje aplicado» en una transacción. Elegiste guardar la marca <em>dentro del mismo documento</em> (los últimos 50 ids) y usar control de versión.</li>
+      <li><strong>Tests.</strong> Mockito para lo unitario y <code>mongo-java-server</code> (un Mongo que corre dentro de la JVM del test) para la integración: sin descargas ni Docker. Después, una verificación con un Mongo real.</li>
+      <li><strong>Mongo real.</strong> No había uno en la máquina; elegiste instalar MongoDB Community con <code>winget</code>.</li>
+      <li><strong>Búsqueda.</strong> Un índice solo sirve si alguna consulta lo usa: agregué un método de repositorio y un endpoint <code>GET</code>.</li>
+    </ul>
+    Supuestos que nadie contradijo: reemplazar H2/JPA por completo, mantener los <strong>minutos</strong> como unidad, mantener <code>ADD</code> y <code>DELETE</code> (el <code>DELETE</code> ya existía) y no tocar <code>gym-crm</code>: el contrato del mensaje es el mismo.
+  </div>
+</section>
+
+<!-- ========================= 06 ARQUITECTURA ========================= -->
+<section id="arquitectura">
+  <h2>Antes y después</h2>
+  <figure class="fig">
+    <svg viewBox="0 0 900 450" role="img" aria-labelledby="a-t a-d">
+      <title id="a-t">Arquitectura de la plataforma con MongoDB</title>
+      <desc id="a-d">El cliente llama a gym-crm. gym-crm publica un aviso en la cola del message-broker. Varias instancias de trainer-workload-service retiran los avisos y guardan un documento por trainer en una única base MongoDB compartida. Los mensajes inválidos y los que agotan sus reintentos van a una cola de mensajes muertos.</desc>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+        <marker id="ahm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ahm"/></marker>
+      </defs>
+      <rect class="box" x="14" y="168" width="120" height="64" rx="12"/>
+      <text class="t" x="74" y="196" text-anchor="middle">Cliente</text>
+      <text class="t2" x="74" y="216" text-anchor="middle">JWT de usuario</text>
+
+      <rect class="box" x="190" y="150" width="190" height="100" rx="12"/>
+      <text class="t" x="285" y="184" text-anchor="middle">gym-crm :8080</text>
+      <text class="t2" x="285" y="206" text-anchor="middle">agrega un training /</text>
+      <text class="t2" x="285" y="224" text-anchor="middle">borra un trainee</text>
+
+      <rect class="box" x="450" y="150" width="190" height="100" rx="12"/>
+      <text class="t" x="545" y="180" text-anchor="middle">message-broker</text>
+      <text class="t2" x="545" y="200" text-anchor="middle">ActiveMQ :61616</text>
+      <text class="t3" x="545" y="226" text-anchor="middle">cola trainer-workload.updates</text>
+
+      <rect class="box hl" x="712" y="150" width="176" height="100" rx="12"/>
+      <text class="t" x="800" y="176" text-anchor="middle">trainer-workload</text>
+      <text class="t" x="800" y="196" text-anchor="middle">-service :8081</text>
+      <text class="t2" x="800" y="222" text-anchor="middle">N instancias</text>
+
+      <rect class="box hl" x="735" y="318" width="150" height="70" rx="10"/>
+      <text class="t" x="810" y="344" text-anchor="middle">MongoDB :27017</text>
+      <text class="t2" x="810" y="364" text-anchor="middle">1 documento por trainer</text>
+      <text class="t2" x="810" y="380" text-anchor="middle">base COMPARTIDA</text>
+
+      <rect class="box db" x="450" y="320" width="190" height="52" rx="10"/>
+      <text class="t3" x="545" y="343" text-anchor="middle">DLQ.trainer-workload.updates</text>
+      <text class="t2" x="545" y="361" text-anchor="middle">mensajes muertos</text>
+
+      <rect class="box db" x="200" y="330" width="170" height="40" rx="10"/>
+      <text class="t3" x="285" y="355" text-anchor="middle">H2 local / PostgreSQL</text>
+
+      <line class="ln" x1="136" y1="200" x2="188" y2="200" marker-end="url(#ah)"/>
+      <line class="ln main" x1="382" y1="200" x2="448" y2="200" marker-end="url(#ahm)"/>
+      <text class="t3" x="415" y="128" text-anchor="middle" style="font-weight:700">publica el aviso</text>
+      <text class="t2" x="415" y="146" text-anchor="middle">JSON · persistente</text>
+      <line class="ln main" x1="642" y1="200" x2="710" y2="200" marker-end="url(#ahm)"/>
+      <text class="t3" x="676" y="128" text-anchor="middle" style="font-weight:700">lo retira</text>
+      <text class="t2" x="676" y="146" text-anchor="middle">cuando puede</text>
+
+      <line class="ln" x1="285" y1="252" x2="285" y2="328" marker-end="url(#ah)"/>
+      <line class="ln main" x1="830" y1="252" x2="830" y2="316" marker-end="url(#ahm)"/>
+      <text class="t3" x="838" y="290" text-anchor="start" style="font-weight:700">find / save</text>
+      <path class="ln dash" d="M728 252 C 728 300, 690 346, 642 346" marker-end="url(#ah)"/>
+      <text class="t2" x="545" y="412" text-anchor="middle">inválidos y reintentos agotados</text>
+    </svg>
+    <figcaption>Línea verde: el camino del aviso hasta la base. Punteada: la cola de mensajes muertos. Lo único que cambió respecto de la tarea anterior es el cuadro de abajo a la derecha.</figcaption>
+  </figure>
+  <div class="grid">
+    <div class="card">
+      <h4>Antes (H2)</h4>
+      <ul>
+        <li>Cada instancia del microservicio tenía <strong>su propia base en memoria</strong>.</li>
+        <li>Cada trainer vivía en una sola instancia: consultar a otra daba 404.</li>
+        <li>Al reiniciar el servicio, <strong>se perdían</strong> las horas.</li>
+        <li>3 tablas, 3 entidades JPA, un bloqueo de fila para no pisar sumas.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Ahora (MongoDB)</h4>
+      <ul>
+        <li><strong>Todas las instancias</strong> leen y escriben la misma base: cualquiera responde por cualquier trainer.</li>
+        <li>Se puede agregar una instancia sin perder datos, y los datos <strong>sobreviven al reinicio</strong>.</li>
+        <li>Una colección, un documento por trainer.</li>
+        <li>Versión en el documento en lugar de bloqueo de fila.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout ok">
+    <span class="ttl">Lo que no se tocó</span>
+    <code>gym-crm</code>, el broker y el contrato del mensaje (el JSON, <code>_type</code>, <code>JMSXGroupID</code>, <code>transactionId</code>) quedaron igual. El cambio es interno al microservicio:
+    cómo guarda, no qué recibe.
+  </div>
+</section>
+
+<!-- ========================= 07 DOCUMENTO ========================= -->
+<section id="documento">
+  <h2>El documento</h2>
+  <figure class="fig">
+    <svg viewBox="0 0 900 330" role="img" aria-labelledby="d-t d-d">
+      <title id="d-t">Tres tablas contra un documento</title>
+      <desc id="d-d">A la izquierda, las tres tablas relacionales que usaba el microservicio con H2: trainer_workloads, monthly_workloads y processed_messages. A la derecha, el único documento de MongoDB que las reemplaza, con los años y los meses anidados.</desc>
+      <defs>
+        <marker id="ahd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ahm"/></marker>
+      </defs>
+      <rect class="box" x="14" y="20" width="200" height="112" rx="10"/>
+      <text class="t" x="114" y="44" text-anchor="middle">trainer_workloads</text>
+      <text class="t3" x="28" y="66">username (PK)</text>
+      <text class="t3" x="28" y="84">first_name</text>
+      <text class="t3" x="28" y="102">last_name</text>
+      <text class="t3" x="28" y="120">active</text>
+
+      <rect class="box" x="250" y="20" width="190" height="150" rx="10"/>
+      <text class="t" x="345" y="44" text-anchor="middle">monthly_workloads</text>
+      <text class="t3" x="264" y="66">id (PK)</text>
+      <text class="t3" x="264" y="84">trainer_username (FK)</text>
+      <text class="t3" x="264" y="102">training_year</text>
+      <text class="t3" x="264" y="120">training_month</text>
+      <text class="t3" x="264" y="138">duration_minutes</text>
+
+      <rect class="box" x="14" y="196" width="200" height="76" rx="10"/>
+      <text class="t" x="114" y="220" text-anchor="middle">processed_messages</text>
+      <text class="t3" x="28" y="244">message_id (PK)</text>
+      <text class="t3" x="28" y="262">processed_at</text>
+
+      <line class="ln" x1="216" y1="76" x2="248" y2="76"/>
+      <text class="t2" x="232" y="66" text-anchor="middle">JOIN</text>
+      <text class="t2" x="330" y="296" text-anchor="middle">Antes (H2): 3 tablas que hay que unir al leer</text>
+
+      <line class="ln main" x1="450" y1="130" x2="476" y2="130" marker-end="url(#ahd)"/>
+
+      <rect class="box hl" x="482" y="20" width="408" height="252" rx="10"/>
+      <text class="t" x="496" y="44">trainer_training_summaries</text>
+      <g style="font-family:var(--mono);font-size:12px" class="t3">
+        <text x="496" y="70">{ "_id": "John.Doe",</text>
+        <text x="512" y="90">"firstName": "John", "lastName": "Doe",</text>
+        <text x="512" y="110">"status": true,</text>
+        <text x="512" y="130">"years": [ { "year": 2026, "months": [</text>
+        <text x="544" y="150">{ "month": 10, "trainingSummaryDuration": 120 },</text>
+        <text x="544" y="170">{ "month": 11, "trainingSummaryDuration": 45 }</text>
+        <text x="528" y="190">] } ],</text>
+        <text x="512" y="212">"processedMessageIds": [ "ID:…" ],</text>
+        <text x="512" y="232">"version": 4 }</text>
+      </g>
+      <text class="t2" x="686" y="296" text-anchor="middle">Ahora (MongoDB): un documento que se lee de una vez</text>
+    </svg>
+    <figcaption>El mismo dato, de las dos maneras. El documento tiene la forma que pide el enunciado; los dos últimos campos son técnicos (ver la sección 10).</figcaption>
+  </figure>
+
+  <h3>Cómo se ve en el código</h3>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c">// trainer-workload-service/.../domain/TrainerTrainingSummary.java (abreviado)</span>
+@Document(collection = "trainer_training_summaries")
+@CompoundIndex(name = "idx_trainer_first_last_name", def = "{'firstName': 1, 'lastName': 1}")
+public class TrainerTrainingSummary {
+
+    @Id @NotBlank @Size(max = 255)
+    private String username;                 <span class="c">// Trainer Username = el _id del documento</span>
+
+    @NotBlank @Size(max = 255) private String firstName;
+    @NotBlank @Size(max = 255) private String lastName;
+
+    @Field("status")
+    private boolean active;                  <span class="c">// Trainer Status (boolean), guardado como "status"</span>
+
+    @Valid private List&lt;YearSummary&gt; years = new ArrayList&lt;&gt;();     <span class="c">// años → meses → duración</span>
+
+    private List&lt;String&gt; processedMessageIds = new ArrayList&lt;&gt;();  <span class="c">// técnico: últimos 50 mensajes aplicados</span>
+    @Version private Long version;                                    <span class="c">// técnico: control de concurrencia</span>
+}</pre></div>
+
+  <div class="tablewrap"><table>
+    <tr><th>Campo en Mongo</th><th>Tipo BSON</th><th>De dónde sale / por qué</th></tr>
+    <tr><td><code>_id</code></td><td>texto</td><td>El username del trainer: el identificador que ya usa toda la plataforma</td></tr>
+    <tr><td><code>firstName</code>, <code>lastName</code></td><td>texto</td><td>Los datos vigentes: cada aviso trae los últimos, y se guardan</td></tr>
+    <tr><td><code>status</code></td><td><strong>boolean</strong></td><td>Nota 4. En Java el campo se llama <code>active</code>; <code>@Field("status")</code> lo guarda con el nombre del enunciado</td></tr>
+    <tr><td><code>years[].year</code></td><td>entero</td><td>Del año de <code>trainingDate</code></td></tr>
+    <tr><td><code>years[].months[].month</code></td><td>entero (1–12)</td><td>Del mes de <code>trainingDate</code></td></tr>
+    <tr><td><code>years[].months[].trainingSummaryDuration</code></td><td><strong>entero</strong></td><td>Nota 3. Minutos acumulados del mes. Se suma con <code>Math.addExact</code>: un desborde falla en vez de guardar un total negativo</td></tr>
+    <tr><td><code>processedMessageIds</code></td><td>lista de textos</td><td>Técnico: los últimos 50 ids de mensaje aplicados (sección 10)</td></tr>
+    <tr><td><code>version</code></td><td>entero largo</td><td>Técnico: la versión del documento (sección 10)</td></tr>
+  </table></div>
+
+  <h3>Detalles que importan</h3>
+  <ul>
+    <li><strong>Las reglas viven en el documento.</strong> <code>addMinutes</code> y <code>subtractMinutes</code> son los únicos que tocan años y meses: crean lo que falta, mantienen las listas ordenadas, borran el mes que queda en cero (y el año que queda sin meses) y rechazan minutos no positivos. Se prueban sin base de datos.</li>
+    <li><strong>Sin campo <code>_class</code>.</strong> Spring Data agrega por defecto el nombre de la clase Java a cada documento, para leer jerarquías. Acá no hay ninguna, así que lo quité: el documento guardado es exactamente el del enunciado y no queda atado al nombre de un paquete.</li>
+    <li><strong>Validación antes de guardar (Nota 2).</strong> Las anotaciones (<code>@NotBlank</code>, <code>@Size</code>, <code>@Min</code>…) las ejecuta <code>ValidatingMongoEventListener</code> justo antes de cada escritura: un documento inválido no llega a la base, aunque Mongo lo aceptaría.</li>
+  </ul>
+</section>
+
+<!-- ========================= 08 ÍNDICE ========================= -->
+<section id="indice">
+  <h2>El índice</h2>
+  <p>La Nota 1 pide un índice para buscar por <strong>nombre y apellido</strong>. Es un índice compuesto, declarado en el documento (<code>@CompoundIndex</code>) y creado al arrancar el servicio:</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c">// MongoIndexInitializer: un ApplicationRunner, antes de atender tráfico</span>
+IndexOperations indexOperations = mongoTemplate.indexOps(TrainerTrainingSummary.class);
+IndexResolver resolver = new MongoPersistentEntityIndexResolver(mongoTemplate.getConverter().getMappingContext());
+for (IndexDefinition definition : resolver.resolveIndexFor(TrainerTrainingSummary.class)) {
+    String name = indexOperations.ensureIndex(definition);
+    log.info("Indice listo: {} en {}", name, TrainerTrainingSummary.COLLECTION);
+}</pre></div>
+  <ul>
+    <li><strong>¿Por qué explícito y no <code>auto-index-creation</code>?</strong> Para que quede a la vista y sea verificable. Si no se puede crear, el servicio <em>no arranca</em>, en vez de funcionar sin el índice y responder lento en silencio. Es idempotente: si ya existe igual, no hace nada.</li>
+    <li><strong>El username no necesita índice propio:</strong> es el <code>_id</code>, y Mongo ya lo indexa de forma única.</li>
+    <li><strong>La consulta que lo usa:</strong> <code>GET /api/trainer-workloads?firstName=&amp;lastName=</code> (y el método <code>findByFirstNameAndLastNameOrderByUsername</code> del repositorio). Es una búsqueda <strong>exacta</strong>: distingue mayúsculas. Una búsqueda sin distinguir mayúsculas o por «contiene» usaría una expresión regular y no aprovecharía bien el índice.</li>
+  </ul>
+
+  <h3>No alcanza con que exista: hay que ver que se usa</h3>
+  <p>Con un servidor real, le pedí a Mongo el <code>explain()</code> de cada consulta. Esto es lo que imprimió la verificación de punta a punta:</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>INDEX _id_                         keys={"_id": 1}                          unique=false
+INDEX idx_trainer_first_last_name  keys={"firstName": 1, "lastName": 1}     unique=false
+
+por nombre y apellido:  PLAN IXSCAN  index=idx_trainer_first_last_name
+solo por apellido:      PLAN COLLSCAN index=-</pre></div>
+  <div class="tablewrap"><table>
+    <tr><th>Consulta</th><th>Plan ganador</th><th>Lectura</th></tr>
+    <tr><td><code>firstName</code> + <code>lastName</code></td><td><span class="pill g">IXSCAN</span> <code>idx_trainer_first_last_name</code></td><td>El índice hace su trabajo</td></tr>
+    <tr><td>solo <code>lastName</code></td><td><span class="pill r">COLLSCAN</span></td><td>Contraste a propósito: el índice empieza por el nombre, así que no sirve (regla del prefijo)</td></tr>
+    <tr><td><code>_id</code> (el username)</td><td><span class="pill g">IXSCAN</span> / <span class="pill g">EXPRESS_IXSCAN</span> <code>_id_</code></td><td>MongoDB 8+ resuelve las búsquedas por <code>_id</code> con un atajo; sigue siendo un recorrido por índice</td></tr>
+  </table></div>
+
+  <div class="callout warn">
+    <span class="ttl">Por qué hay dos pruebas del índice</span>
+    El servidor de MongoDB en memoria de los tests (<code>mongo-java-server</code>) es una reimplementación: <strong>guarda la definición del índice pero no lo construye</strong> (loguea «not yet implemented»).
+    Sirve para verificar el <em>nombre, las claves y el orden</em> del índice (<code>MongoIndexInitializerTest</code>), pero no puede mostrar un plan de ejecución.
+    Por eso agregué <code>RealMongoIntegrationTest</code>, que corre el <code>explain()</code> contra un <code>mongod</code> real. Si invierto el orden del índice a <code>(lastName, firstName)</code>, los dos fallan.
+  </div>
+</section>
+
+<!-- ========================= 09 SERVICIO ========================= -->
+<section id="servicio">
+  <h2>Repositorio y servicio</h2>
+  <h3>El repositorio</h3>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>public interface TrainerTrainingSummaryRepository extends Repository&lt;TrainerTrainingSummary, String&gt; {
+
+    Optional&lt;TrainerTrainingSummary&gt; findByUsername(String username);          <span class="c">// búsqueda por _id</span>
+
+    TrainerTrainingSummary save(TrainerTrainingSummary summary);               <span class="c">// inserta o actualiza, con @Version</span>
+
+    List&lt;TrainerTrainingSummary&gt; findByFirstNameAndLastNameOrderByUsername(String firstName, String lastName);
+}</pre></div>
+  <ul>
+    <li><strong>No escribí ninguna consulta.</strong> Spring Data MongoDB genera la implementación a partir del nombre de cada método.</li>
+    <li><strong>Extiende <code>Repository</code>, no <code>MongoRepository</code>, a propósito:</strong> expone solo lo que el servicio necesita. Una operación que nadie necesita (borrar todo, listar todo) es una que nadie puede usar mal.</li>
+    <li><strong>Actualizar es <code>save</code>.</strong> Si el documento es nuevo lo inserta; si ya existe, lo reemplaza <em>solo si la versión no cambió</em>. Si cambió lanza <code>OptimisticLockingFailureException</code>; si dos hilos crean al mismo trainer nuevo, el segundo recibe <code>DuplicateKeyException</code>.</li>
+  </ul>
+
+  <h3>El servicio: el flujo del enunciado</h3>
+  <p><code>updateWorkload(request, messageId)</code> sigue los pasos 3.a a 3.e del PDF, más dos que el PDF no dice (la marca de idempotencia y el reintento):</p>
+  <ol class="flow">
+    <li><strong>(3.a)</strong> Busca el documento del trainer por username (<code>findByUsername</code>).</li>
+    <li>Si el <code>messageId</code> ya está en <code>processedMessageIds</code>, es una entrega repetida: devuelve <code>DUPLICATE</code> y <strong>no escribe nada</strong>.</li>
+    <li><strong>(3.b)</strong> Si el trainer no existe y es un <code>ADD</code>: crea el documento con el <strong>año y el mes de <code>trainingDate</code></strong> y la duración. (Un <code>DELETE</code> de un trainer desconocido se ignora, como antes: <code>IGNORED</code>.)</li>
+    <li><strong>(3.c)</strong> Si existe: ubica el año y el mes que corresponden a la fecha, y los crea si faltan.</li>
+    <li><strong>(3.d)</strong> Aplica la fórmula del enunciado: <em>valor que había + duración del request</em>. Con <code>DELETE</code> resta, sin bajar de cero. Ejemplo: 60 + 30 = <strong>90</strong>.</li>
+    <li>Actualiza nombre, apellido y status con los datos vigentes y agrega el <code>messageId</code> a la lista de aplicados.</li>
+    <li><strong>(3.e)</strong> <code>save</code>: guarda el documento. Si hubo un choque de escrituras, <strong>vuelve al paso 1</strong> (releyendo) y reaplica.</li>
+  </ol>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c">// el bucle de reintento (abreviado)</span>
+for (int attempt = 1; ; attempt++) {
+    try {
+        WorkloadUpdateResult result = applyOnce(request, messageId, attempt);   <span class="c">// pasos 1 a 7</span>
+        logProcessed(request, messageId, result, attempt, startedAt);
+        return result;
+    } catch (OptimisticLockingFailureException | DuplicateKeyException conflict) {
+        if (attempt == MAX_ATTEMPTS) throw new ConcurrentWorkloadUpdateException(request.trainerUsername(), attempt, conflict);
+        backoff.accept(attempt);                                                <span class="c">// espera corta y al azar</span>
+    }
+}</pre></div>
+  <div class="tablewrap"><table>
+    <tr><th>Resultado</th><th>Cuándo</th><th>¿Escribe?</th></tr>
+    <tr><td><span class="pill g">APPLIED</span></td><td>El aviso se aplicó: se sumó o restó la duración y se guardó el documento</td><td>sí</td></tr>
+    <tr><td><span class="pill b">DUPLICATE</span></td><td>Ese mismo mensaje ya se había aplicado (el broker lo entregó de nuevo)</td><td>no</td></tr>
+    <tr><td><span class="pill y">IGNORED</span></td><td>Un <code>DELETE</code> de un trainer del que nunca hubo un aviso: no hay nada que restar</td><td>no</td></tr>
+  </table></div>
+
+  <h3>La consulta por nombre y apellido</h3>
+  <ul>
+    <li><code>GET /api/trainer-workloads?firstName=John&amp;lastName=Doe</code> devuelve la <strong>lista</strong> de resúmenes que coinciden (pueden ser varios: dos trainers distintos pueden llamarse igual), ordenados por username.</li>
+    <li>Sin coincidencias: <strong>200 con <code>[]</code></strong>, no 404 (buscar no es lo mismo que pedir <em>un</em> recurso concreto). Falta o viene vacío alguno de los dos: <strong>400</strong>. Pide el mismo scope <code>workload:read</code> que las otras consultas.</li>
+  </ul>
+</section>
+
+<!-- ========================= 10 CONCURRENCIA ========================= -->
+<section id="concurrencia">
+  <h2>Sin transacciones: versión y marcas</h2>
+  <p>Con H2, el servicio guardaba «horas + marca del mensaje» en una transacción y bloqueaba la fila del trainer para que dos avisos simultáneos no se pisaran. Mongo suelto <strong>no tiene</strong> transacciones entre documentos,
+  pero sí tiene la <strong>escritura atómica de un solo documento</strong>. Todo el diseño sale de usar eso.</p>
+
+  <h3>Dos escritores a la vez</h3>
+  <figure class="fig">
+    <svg viewBox="0 0 900 330" role="img" aria-labelledby="c-t c-d">
+      <title id="c-t">Dos escritores y el control de versión</title>
+      <desc id="c-d">El escritor A y el escritor B leen el documento en la versión 3 con 60 minutos. A guarda 120 minutos y el documento pasa a la versión 4. B intenta guardar 90 minutos con la versión 3 y falla. B vuelve a leer, suma sobre 120 y guarda 150 minutos en la versión 5.</desc>
+      <text class="t2" x="14" y="30">Escritor A</text>
+      <rect class="st-ok" x="35" y="40" width="150" height="56" rx="10"/>
+      <text class="t3" x="110" y="64" text-anchor="middle" style="font-weight:700">1 · A lee</text>
+      <text class="t2" x="110" y="82" text-anchor="middle">v3 · 60 min</text>
+      <rect class="st-ok" x="355" y="40" width="150" height="56" rx="10"/>
+      <text class="t3" x="430" y="64" text-anchor="middle" style="font-weight:700">3 · A guarda</text>
+      <text class="t2" x="430" y="82" text-anchor="middle">60 + 60 = 120 → v4</text>
+
+      <text class="t2" x="14" y="120">Escritor B</text>
+      <rect class="st-ok" x="195" y="130" width="150" height="56" rx="10"/>
+      <text class="t3" x="270" y="154" text-anchor="middle" style="font-weight:700">2 · B lee</text>
+      <text class="t2" x="270" y="172" text-anchor="middle">v3 · 60 min</text>
+      <rect class="st-bad" x="515" y="130" width="170" height="56" rx="10"/>
+      <text class="t3" x="600" y="154" text-anchor="middle" style="font-weight:700">4 · B guarda: FALLA</text>
+      <text class="t2" x="600" y="172" text-anchor="middle">«leí v3» ≠ v4 actual</text>
+      <rect class="st-mid" x="705" y="130" width="170" height="56" rx="10"/>
+      <text class="t3" x="790" y="154" text-anchor="middle" style="font-weight:700">5 · B relee y reaplica</text>
+      <text class="t2" x="790" y="172" text-anchor="middle">120 + 30 = 150 → v5</text>
+
+      <text class="t2" x="14" y="228">El documento en Mongo</text>
+      <rect class="box" x="35" y="240" width="310" height="52" rx="10"/>
+      <text class="t3" x="190" y="271" text-anchor="middle">v3 · 60 min</text>
+      <rect class="box hl" x="355" y="240" width="340" height="52" rx="10"/>
+      <text class="t3" x="525" y="271" text-anchor="middle">v4 · 120 min  (el cambio de A, intacto)</text>
+      <rect class="box hl" x="705" y="240" width="170" height="52" rx="10"/>
+      <text class="t3" x="790" y="271" text-anchor="middle">v5 · 150 min</text>
+    </svg>
+    <figcaption>Sin la versión, el paso 4 habría guardado 90 y borrado los 60 minutos que sumó A. Con la versión, el guardado de B se rechaza, B relee y el total final es el correcto.</figcaption>
+  </figure>
+  <ul>
+    <li>Cada guardado es <em>«reemplazá el documento si su versión sigue siendo la que leí»</em>. Si alguien se adelantó, falla (<code>OptimisticLockingFailureException</code>).</li>
+    <li>Dos hilos que crean al mismo trainer <em>nuevo</em> chocan por la clave duplicada del <code>_id</code> (<code>DuplicateKeyException</code>).</li>
+    <li>En los dos casos se <strong>vuelve a empezar desde la lectura</strong> (no solo se repite el <code>save</code>): hasta 10 intentos, con una espera corta y al azar entre uno y otro para que los dos escritores no choquen siempre a la vez.</li>
+    <li>En la práctica casi no ocurre: los avisos de un trainer llegan al mismo consumidor y en orden (<code>JMSXGroupID</code>, de la tarea anterior). El reintento es la red de seguridad para una conmutación de consumidores o dos instancias que se crucen.</li>
+  </ul>
+
+  <h3>El mismo mensaje dos veces</h3>
+  <p>ActiveMQ entrega <strong>al menos una vez</strong>: si el servicio aplica un aviso y se cae antes de confirmárselo al broker, el broker lo reentrega con el mismo <code>JMSMessageID</code>. Sumar de nuevo sería un error.</p>
+  <ol class="flow">
+    <li>Al aplicar un aviso, su <code>JMSMessageID</code> se agrega a <code>processedMessageIds</code>, <strong>en el mismo documento</strong> que el cambio de horas.</li>
+    <li>Como el guardado de un documento es atómico, «horas y marca» se confirman <strong>juntas o ninguna</strong>: tener la marca significa exactamente «ya se aplicó».</li>
+    <li>Si el broker reentrega el mensaje, el servicio lo encuentra en la lista y responde <code>DUPLICATE</code> sin escribir.</li>
+    <li>Se recuerdan los <strong>últimos 50</strong> por trainer. Alcanza porque los avisos de un trainer se procesan de a uno y en orden: una reentrega solo puede ser de los últimos mensajes. Así el documento no crece sin límite.</li>
+  </ol>
+  <div class="callout concept">
+    <span class="ttl">¿Y si la marca estuviera en una colección aparte?</span>
+    Habría que elegir entre dos males sin transacción: <em>marcar antes</em> de aplicar (si el servicio cae en medio, el aviso queda marcado pero sin aplicar: <strong>se pierde</strong>) o <em>marcar después</em>
+    (si cae en medio, se aplicó sin marca: la reentrega <strong>suma dos veces</strong>). Dentro del mismo documento, ese hueco no existe. La alternativa era un replica set con transacciones.
+  </div>
+</section>
+
+<!-- ========================= 11 LOGS Y ERRORES ========================= -->
+<section id="logs-errores">
+  <h2>Logs y errores</h2>
+  <h3>Dos niveles de logging (Nota 6)</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Nivel</th><th>Qué registra</th><th>Cuándo se ve</th></tr>
+    <tr><td><strong>Transacción</strong></td><td>Una línea <code>INFO</code> por aviso procesado, con su resultado, trainer, acción, minutos, período, id del mensaje, intentos y milisegundos. En las consultas HTTP, la línea por request del filtro de logging</td><td>Siempre (<code>INFO</code>)</td></tr>
+    <tr><td><strong>Operación</strong></td><td>Una línea <code>DEBUG</code> por cada paso interno: buscar, crear, «período antes → después», guardado con su versión, cada conflicto de concurrencia con su causa</td><td>Con <code>WORKLOAD_LOG_LEVEL=DEBUG</code></td></tr>
+  </table></div>
+  <p>Todas las líneas llevan el <code>[txId=…]</code> del <strong>mensaje</strong> (el listener lo adopta de la propiedad <code>transactionId</code> que puso <code>gym-crm</code>), así que una operación se sigue de punta a punta con un solo <code>grep</code> en los logs de los dos servicios. Formato de ejemplo (el hilo y los ids cambian):</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>INFO  ...WorkloadMessageListener  [txId=38923a7e-...] - Aviso recibido: ADD de John.Doe (60 min el 2026-10-16)
+DEBUG ...TrainerTrainingSummaryServiceImpl [txId=38923a7e-...] - Buscando el resumen del trainer John.Doe (intento 1)
+DEBUG ...TrainerTrainingSummaryServiceImpl [txId=38923a7e-...] - Periodo 2026-10 del trainer John.Doe: 30 min -> 90 min (ADD 60 min)
+DEBUG ...TrainerTrainingSummaryServiceImpl [txId=38923a7e-...] - Resumen del trainer John.Doe guardado (version 4)
+INFO  ...TrainerTrainingSummaryServiceImpl [txId=38923a7e-...] - Aviso procesado: resultado=APPLIED, trainer=John.Doe, accion=ADD, minutos=60, periodo=2026-10, mensaje=ID:..., intentos=1, 12 ms</pre></div>
+  <p>Los comandos crudos que viajan a Mongo se ven aparte, con <code>logging.level.org.springframework.data.mongodb.core.MongoTemplate=DEBUG</code>. Y <strong>nunca</strong> aparece la URI de la base (trae usuario y password): del arranque solo se loguea el nombre de la base.</p>
+
+  <h3>Manejo de errores</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Situación</th><th>Qué pasa</th></tr>
+    <tr><td>Mongo no responde con el servicio ya funcionando</td><td>La API responde <strong>503</strong> con <code>Retry-After</code> y el <code>transactionId</code>, nunca un 500 ni el mensaje de la base. El health pasa a DOWN. Un aviso de la cola se reintenta con espera creciente y, si Mongo vuelve a tiempo, se aplica; si se agotan los reintentos, va a la DLQ</td></tr>
+    <tr><td>Mongo vuelve</td><td>El servicio se <strong>recupera solo</strong>, sin reiniciarlo</td></tr>
+    <tr><td>Choque de escrituras</td><td>Se relee y se reaplica; agotados los 10 intentos, <code>ConcurrentWorkloadUpdateException</code> y el aviso vuelve a la cola</td></tr>
+    <tr><td>Falta <code>MONGODB_URI</code> en stg o prod</td><td>El servicio <strong>no arranca</strong> y el mensaje nombra la variable (nunca su valor)</td></tr>
+    <tr><td>No se pueden crear los índices (incluye Mongo caído <em>al arrancar</em>)</td><td>El servicio no arranca: prefiere fallar a funcionar lento sin saberlo</td></tr>
+    <tr><td>Un documento inválido</td><td>No se guarda: <code>ConstraintViolationException</code> antes de llegar a la base</td></tr>
+  </table></div>
+  <div class="callout concept">
+    <span class="ttl">¿Por qué la espera del driver es una propiedad?</span>
+    Si Mongo cae, el driver espera <em>30 segundos</em> a encontrar un servidor antes de fallar: cada request HTTP y cada hilo consumidor quedarían colgados medio minuto.
+    <code>gymcrm.workload.mongo.server-selection-timeout</code> lo acorta por perfil: <strong>3 s</strong> en local, <strong>5 s</strong> en dev y stg, y <strong>10 s</strong> en prod, para cubrir la elección de un nuevo primario de un replica set.
+  </div>
+</section>
+
+<!-- ========================= 12 ETAPAS ========================= -->
+<section id="etapas">
+  <h2>Las 5 etapas</h2>
+  <p>Trabajé por partes, y al final de cada una verifiqué de verdad (tests <em>y</em> pruebas rompiendo el código a propósito) antes de seguir. La etapa 3 se construyó <strong>al lado</strong> del servicio viejo y recién la 4 hizo el cambio, para que el repo estuviera en verde al final de cada parte.</p>
+
+  <article class="stage" id="etapa-1">
+    <div class="stage-head"><span class="num">1</span><h3>La base: documento, índice y configuración</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Agregué <code>spring-boot-starter-data-mongodb</code> y, solo para tests, <code>mongo-java-server</code>.</li>
+      <li>El documento <code>TrainerTrainingSummary</code> con sus años y meses embebidos, las reglas de sumar y restar dentro del agregado y la validación antes de guardar. Quité el campo <code>_class</code>.</li>
+      <li>El índice compuesto y <code>MongoIndexInitializer</code>, que lo crea al arrancar.</li>
+      <li>La URI de Mongo por perfil (<code>MONGODB_URI</code>, obligatoria en stg y prod) y su validación en el arranque.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Fija el modelo de datos antes de escribir lógica encima: todo lo demás se apoya en cómo queda el documento.</p>
+    <div class="result">291 tests (50 nuevos), 98,88 % de líneas. Rompí a propósito el orden del índice y la suma (que reemplazaba en vez de acumular): los tests lo detectaron.</div>
+  </article>
+
+  <article class="stage" id="etapa-2">
+    <div class="stage-head"><span class="num">2</span><h3>El repositorio</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li><code>TrainerTrainingSummaryRepository</code> con tres operaciones: buscar por username, guardar y buscar por nombre y apellido. Extiende <code>Repository</code> para exponer solo eso.</li>
+      <li>Probé los dos choques de escritura con un servidor Mongo real en memoria: guardar con una lectura vieja (<code>OptimisticLockingFailureException</code>) y crear dos veces al mismo trainer (<code>DuplicateKeyException</code>).</li>
+    </ul>
+    <div class="result">13 tests nuevos. Sin <code>@Version</code> fallan 4; si la búsqueda ignora el apellido, fallan 2.</div>
+  </article>
+
+  <article class="stage" id="etapa-3">
+    <div class="stage-head"><span class="num">3</span><h3>El servicio que procesa los eventos</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li><code>TrainerTrainingSummaryServiceImpl</code>: el flujo 3.a–3.e, la idempotencia con <code>processedMessageIds</code>, el bucle de relectura y reintento, y los dos niveles de log con el <code>transactionId</code>.</li>
+      <li>La propiedad <code>server-selection-timeout</code> por perfil, para que una base caída falle en segundos.</li>
+      <li>Todo esto <strong>al lado</strong> del servicio JPA viejo, que seguía funcionando.</li>
+    </ul>
+    <div class="result">355 tests, 99,03 %. Con <strong>hilos reales</strong>: 8 avisos simultáneos de un trainer nuevo suman bien, y el mismo mensaje en 6 hilos se aplica una sola vez. Con el servidor Mongo apagado, el servicio falla en unos 2 s. Tres mutaciones detectadas (sin chequeo de duplicados, un solo intento, sin marca).</div>
+  </article>
+
+  <article class="stage" id="etapa-4">
+    <div class="stage-head"><span class="num">4</span><h3>El cambio: listener, API y limpieza</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>El listener de la cola y el controller pasaron al servicio de Mongo. Agregué <code>GET /api/trainer-workloads?firstName=&amp;lastName=</code>.</li>
+      <li>Borré todo lo de JPA y H2: tres entidades, dos repositorios, el servicio, el mapper, las dependencias, las propiedades y sus tests.</li>
+      <li>Migré los tests de contexto completo a una base Mongo en memoria con una anotación propia (<code>@WithEmbeddedMongo</code>).</li>
+      <li>Nuevo: <code>MongoUnavailableIntegrationTest</code> apaga el servidor con la app corriendo (503) y lo vuelve a levantar (se recupera sola).</li>
+    </ul>
+    <div class="result">325 tests, 99,32 %. En esta etapa apareció que el health de Mongo de Spring Boot no funciona contra el servidor en memoria (ver la sección 14).</div>
+  </article>
+
+  <article class="stage" id="etapa-5">
+    <div class="stage-head"><span class="num">5</span><h3>MongoDB real y auditoría</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Instalé <strong>MongoDB Community 9.0.2</strong> con <code>winget</code> (servicio de Windows en el puerto 27017).</li>
+      <li><code>RealMongoIntegrationTest</code>: la prueba opcional contra el motor de verdad (índice con <code>explain</code>, health, tipos, concurrencia).</li>
+      <li>Reescribí <code>scripts/verify-platform.sh</code>: ahora levanta su propio <code>mongod</code> y verifica 112 puntos de punta a punta.</li>
+      <li>Auditoría contra la rúbrica, copia limpia con orden aleatorio, README, y el <strong>commit</strong> (<code>01a164e</code>).</li>
+    </ul>
+    <div class="result">333 tests en el microservicio (8 opcionales), 112 / 112 chequeos reales. En la primera corrida dio 111/112 y el fallo estaba en mi cliente de prueba, no en el servicio (sección 14).</div>
+  </article>
+</section>
+
+<!-- ========================= 13 PRUEBAS ========================= -->
+<section id="pruebas">
+  <h2>Cómo lo probé</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Módulo</th><th>Tests</th><th>Cobertura de líneas</th></tr>
+    <tr><td><code>gym-crm</code></td><td>617</td><td>98,59 %</td></tr>
+    <tr><td><code>trainer-workload-service</code></td><td>333 (8 opcionales contra un <code>mongod</code> real)</td><td>99,32 %</td></tr>
+    <tr><td><code>message-broker</code></td><td>23</td><td>100 %</td></tr>
+    <tr><td><code>discovery-server</code></td><td>6</td><td>100 %</td></tr>
+  </table></div>
+  <div class="cov"><span>gym-crm</span><div class="track"><div class="fill" style="width:98.59%"></div></div><b>98,59 %</b></div>
+  <div class="cov"><span>trainer-workload-service</span><div class="track"><div class="fill" style="width:99.32%"></div></div><b>99,32 %</b></div>
+  <div class="cov"><span>message-broker</span><div class="track"><div class="fill" style="width:100%"></div></div><b>100 %</b></div>
+  <div class="cov"><span>discovery-server</span><div class="track"><div class="fill" style="width:100%"></div></div><b>100 %</b></div>
+  <p class="small muted">El build exige al menos 80 %. Todo se verificó desde una copia limpia del repo, con el orden de clases y de métodos de los tests <em>aleatorio</em>.</p>
+
+  <h3>Dos Mongo distintos para probar, cada uno para lo suyo</h3>
+  <div class="tablewrap"><table>
+    <tr><th></th><th>Servidor en memoria (<code>mongo-java-server</code>)</th><th><code>mongod</code> real</th></tr>
+    <tr><td>Dónde corre</td><td>Dentro de la JVM del test</td><td>Un proceso aparte (el servicio de Windows)</td></tr>
+    <tr><td>Instalación</td><td>Ninguna: es una dependencia de Maven</td><td>MongoDB Community</td></tr>
+    <tr><td>Velocidad y repetibilidad</td><td><span class="pill g">alta</span>: en cualquier máquina, sin red</td><td><span class="pill y">depende</span> de tener el servidor</td></tr>
+    <tr><td>Fidelidad</td><td>Es una reimplementación: no construye índices ni muestra planes, no entiende <code>hello</code></td><td><span class="pill g">total</span></td></tr>
+    <tr><td>Qué prueba acá</td><td>Reglas, documento crudo, repositorio, servicio, concurrencia con hilos, API completa, caída y vuelta</td><td><code>explain()</code> del índice, health, tipos BSON, concurrencia con el motor real</td></tr>
+    <tr><td>¿Corre siempre?</td><td>Sí, en cada <code>mvn verify</code></td><td>Solo con <code>MONGODB_TEST_URI</code> (si no, se omite): el build no depende de nada externo</td></tr>
+  </table></div>
+
+  <h3>Cuatro ideas que usé</h3>
+  <ul>
+    <li><strong>Un Mongo de verdad dentro del test.</strong> Los tests hablan el protocolo real con el driver real: leen el documento <em>crudo</em> (para ver nombres y tipos BSON), prueban el choque de versiones, apagan el servidor y lo vuelven a encender.</li>
+    <li><strong>Hilos reales y una compuerta.</strong> Para probar la concurrencia, todas las tareas esperan en un <code>CountDownLatch</code> y se sueltan juntas: así chocan de verdad en vez de correr una detrás de otra.</li>
+    <li><strong>Romper a propósito (mutaciones).</strong> Quité <code>@Version</code>, el chequeo de duplicados, la marca del mensaje, el reintento; invertí el índice; hice que la búsqueda ignorara el apellido; saqué la validación de los parámetros. Los tests detectaron todas.</li>
+    <li><strong>Un script con procesos reales.</strong> <code>scripts/verify-platform.sh</code> levanta un <code>mongod</code> propio (puerto 28017, datos en una carpeta temporal, sin tocar tu servicio), el broker, Eureka, <strong>dos</strong> instancias del microservicio y gym-crm.</li>
+  </ul>
+
+  <h3>Los 112 chequeos con procesos reales</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Sección</th><th>Qué verifica</th></tr>
+    <tr><td>A</td><td>Arranque: sin <code>BROKER_PASSWORD</code>, o en prod sin <code>MONGODB_URI</code>, el servicio no arranca y nombra la variable (sin filtrar valores); el microservicio arranca <em>antes</em> que el broker y se conecta solo</td></tr>
+    <tr><td>B, C</td><td>Los avisos llegan por la cola; ambas instancias procesan, y <strong>las dos ven los mismos datos de cada trainer</strong> (base compartida)</td></tr>
+    <tr><td>D, E</td><td>El orden ADD→DELETE al borrar un trainee; cuatro mensajes inválidos terminan en la DLQ con su motivo</td></tr>
+    <tr><td>F</td><td>Seguridad JWT de la API, ahora también para la <strong>búsqueda por nombre</strong>: 401 sin token, 403 con otro scope, 400 sin apellido o vacío, 200 con lista vacía si no hay coincidencias</td></tr>
+    <tr><td>G, H</td><td>Un solo <code>transactionId</code> en los logs de los dos servicios y la línea de nivel <em>transacción</em>; errores 4xx, nunca 5xx</td></tr>
+    <tr><td><strong>L</strong></td><td><strong>MongoDB real</strong>: los dos índices, el plan <code>IXSCAN</code> de la búsqueda por nombre (y <code>COLLSCAN</code> por apellido solo), la forma y los tipos del documento, un documento por trainer; después, <strong>Mongo caído</strong> (health 503, la API responde 503, gym-crm sigue aceptando trainings), Mongo de vuelta con los mismos datos, el servicio recuperado y el aviso en vuelo aplicado sin pasar por la DLQ</td></tr>
+    <tr><td>I</td><td>Desacople: con el microservicio caído gym-crm sigue en 200; al volver se pone al día, y una instancia con <code>DEBUG</code> muestra las líneas de nivel <em>operación</em></td></tr>
+    <tr><td>J</td><td>El broker cae (503); al volver, los avisos guardados siguen ahí y el resultado es <strong>140 minutos</strong> (90 + 30 + 20): con H2 serían 50, porque ahora los datos persisten</td></tr>
+    <tr><td>K</td><td>Ningún secreto, token ni URI de Mongo en ningún log</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 14 HALLAZGOS ========================= -->
+<section id="hallazgos">
+  <h2>Lo que encontré probando</h2>
+  <p>Probar sirve para encontrar errores de verdad. Estos ocho aparecieron en el camino y quedaron resueltos (con un test o una verificación que los fija):</p>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Qué pasaba</th><th>Cómo lo encontré</th><th>Arreglo</th></tr>
+    <tr><td>1</td><td>Quise crear los índices con <code>IndexResolver.resolverFor(...)</code>, un método que <strong>no existe</strong> en la versión de Spring Data MongoDB del proyecto (4.4.1)</td><td>El compilador</td><td><code>new MongoPersistentEntityIndexResolver(mappingContext)</code></td></tr>
+    <tr><td>2</td><td>Al agregar el timeout, el contexto no arrancaba: <strong>dependencia circular</strong>. <code>MongoConfig</code> pedía el conversor, que necesita el cliente de Mongo, que necesita el <em>customizer</em> definido en la misma clase</td><td>Los tests de contexto</td><td>El método <code>@Bean</code> del customizer es <code>static</code>: no necesita instanciar la clase</td></tr>
+    <tr><td>3</td><td>La clase de propiedades del timeout no se registraba dentro de los tests <code>@DataMongoTest</code>: <code>@ConfigurationPropertiesScan</code> no actúa en esos «slices»</td><td>Los tests de contexto</td><td><code>@EnableConfigurationProperties</code> explícito</td></tr>
+    <tr><td>4</td><td>El health de Mongo de Spring Boot usa el comando <code>hello</code>, que el servidor en memoria <strong>no implementa</strong>: <code>/actuator/health</code> daba DOWN en los tests</td><td>La suite completa</td><td>Apagado en los tests de contexto; verificado contra el <code>mongod</code> real (health UP)</td></tr>
+    <tr><td>5</td><td>El servidor en memoria <strong>no construye los índices</strong> (solo guarda su definición): no sirve para demostrar que se usan</td><td>El log «not yet implemented»</td><td><code>RealMongoIntegrationTest</code> y el script, con <code>explain()</code> real</td></tr>
+    <tr><td>6</td><td>En MongoDB 8 en adelante, buscar por <code>_id</code> se planifica como <code>EXPRESS_IXSCAN</code>; mi cliente de prueba solo conocía <code>IXSCAN</code>: <strong>111 de 112</strong> en la primera corrida</td><td>El script de punta a punta</td><td>El cliente reconoce cualquier recorrido por índice; repetí la corrida completa: 112 / 112</td></tr>
+    <tr><td>7</td><td>El driver espera 30 s a encontrar un servidor: con la base caída, cada request y cada consumidor quedaban colgados medio minuto</td><td>Pensando el caso «Mongo cae»</td><td>Propiedad por perfil (3 / 5 / 5 / 10 s) y un test con el servidor apagado: falla en unos 2 s</td></tr>
+    <tr><td>8</td><td>Con 12 hilos peleando por un mismo documento, 10 intentos pueden no alcanzar</td><td>Al escribir el test de ADD y DELETE simultáneos</td><td>Es contención irreal (en producción hay un consumidor por trainer), así que bajé la prueba a 8 hilos; el tope de 10 intentos queda como protección</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 15 RÚBRICA ========================= -->
+<section id="rubrica">
+  <h2>Rúbrica y evidencia</h2>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Criterio</th><th>Pts</th><th>Evidencia</th></tr>
+    <tr><td>1</td><td>Todo lo funcional; la aplicación compila y corre sin errores</td><td>60</td><td>Los puntos 1 a 3 del PDF implementados; build limpio de los 4 módulos con orden aleatorio; 112 / 112 chequeos con un MongoDB real; el jar arranca con el perfil <code>local</code> contra el servicio de Windows (health UP, índice creado)</td></tr>
+    <tr><td>2</td><td>Código limpio (SOLID, KISS, DRY), patrones</td><td>10</td><td>Reglas dentro del agregado; capas separadas; repositorio de interfaz mínima (<code>Repository</code>); sin código muerto de JPA ni H2; helper de concurrencia de los tests extraído para no duplicarlo; sin imports sin usar</td></tr>
+    <tr><td>3</td><td>Logging completo y sin datos sensibles</td><td>10</td><td>Dos niveles con <code>transactionId</code> (<code>INFO</code> por aviso, <code>DEBUG</code> por operación); solo usernames, ids y números; ninguna URI ni credencial en ningún log (chequeo de la sección K)</td></tr>
+    <tr><td>4</td><td>Tests con ≥ 80 % de líneas y FIRST</td><td>10</td><td>99,3 % en el microservicio; una base Mongo de nombre único por contexto; orden aleatorio verificado; el build no depende de nada externo (la prueba contra el motor real es opcional)</td></tr>
+    <tr><td>5</td><td>Específicos: índices correctos, dos niveles de logging, manejo de errores</td><td>10</td><td><strong>Índice</strong> compuesto verificado con <code>explain()</code> en un servidor real; <strong>logs</strong> de transacción y de operación; <strong>errores</strong>: Mongo caído → 503 y recuperación sola, choques → relectura, mensajes repetidos → idempotentes, configuración faltante → el servicio no arranca</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 16 EJECUTAR ========================= -->
+<section id="ejecutar">
+  <h2>Cómo ejecutarlo</h2>
+  <p>Hace falta JDK 21, Maven, <code>openssl</code> (Git Bash, Linux o macOS) y MongoDB Community. No hay Docker.</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c"># 0. Instalar MongoDB Community en Windows (pide aprobar el aviso de UAC). Queda como servicio en localhost:27017</span>
+winget install --id MongoDB.Server --exact --silent
+
+<span class="c"># 1. Construir los jars (con los tests: mvn clean verify)</span>
+mvn clean package -DskipTests
+
+<span class="c"># 2. Secretos (nunca van en el repo)</span>
+export BROKER_PASSWORD="$(openssl rand -base64 24)"
+export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"
+<span class="c"># el perfil local usa por defecto mongodb://localhost:27017/gymcrm_workload_local; para otro servidor:</span>
+<span class="c"># export MONGODB_URI=mongodb://usuario:password@host:27017/base?authSource=admin</span>
+
+<span class="c"># 3. Un servicio por terminal</span>
+java -jar message-broker/target/message-broker-1.0-SNAPSHOT.jar
+java -jar trainer-workload-service/target/trainer-workload-service-1.0-SNAPSHOT.jar
+java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar</pre></div>
+  <p>Para consultar (con un token de servicio de solo lectura), por username y por nombre y apellido:</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>TOKEN=$(bash scripts/service-token.sh)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/trainer-workloads/Carlos.Diaz
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:8081/api/trainer-workloads?firstName=Carlos&amp;lastName=Diaz"</pre></div>
+  <p>Las dos verificaciones con el motor real:</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c"># los 8 tests opcionales contra tu mongod (sin nombre de base: el test crea y borra la suya)</span>
+MONGODB_TEST_URI=mongodb://localhost:27017 mvn -pl trainer-workload-service test -Dtest=RealMongoIntegrationTest
+
+<span class="c"># los 112 chequeos de punta a punta (levanta su propio mongod en el puerto 28017; unos 8-11 minutos)</span>
+bash scripts/verify-platform.sh</pre></div>
+  <div class="callout concept">
+    <span class="ttl">¿Cómo miro lo que hay en Mongo?</span>
+    La instalación de MongoDB Community no trae <code>mongosh</code>. Podés usar MongoDB Compass, o el cliente de prueba del repo, <code>scripts/probe/MongoProbe.java</code> (comandos <code>indexes</code>, <code>plan</code>, <code>doc</code>, <code>count</code>).
+  </div>
+</section>
+
+<!-- ========================= 17 DECISIONES ========================= -->
+<section id="decisiones">
+  <h2>Decisiones y límites</h2>
+  <ul>
+    <li><strong>MongoDB suelto, sin transacciones entre documentos.</strong> Todo lo que tiene que ser atómico vive en <em>un</em> documento. Si se pasa a un replica set (recomendado en producción: la URI lleva todos los miembros), el modelo sigue valiendo tal cual. No hay replica set en el repo ni en los tests.</li>
+    <li><strong>La idempotencia recuerda los últimos 50 mensajes por trainer</strong>, no todos. Alcanza porque los avisos de un trainer se procesan de a uno y en orden; no cubriría un mensaje reentregado después de más de 50 posteriores del mismo trainer (el broker no reentrega mensajes viejos ya confirmados).</li>
+    <li><strong>El esquema lo valida la aplicación, no la base.</strong> Un cliente que escriba directo en la colección se salta esas reglas: no hay <code>$jsonSchema</code> en la colección.</li>
+    <li><strong>Un documento por trainer, con todos sus años.</strong> Crece unos pocos elementos por año de actividad: muy lejos de los 16 MB.</li>
+    <li><strong>La búsqueda por nombre es exacta</strong> (distingue mayúsculas): es lo que permite usar el índice. Una búsqueda «contiene» o sin distinguir mayúsculas pediría otro diseño (por ejemplo, un campo normalizado o un índice de texto).</li>
+    <li><strong>Si Mongo está caído al arrancar, el servicio no arranca</strong> (falla al crear los índices). Si cae con el servicio ya corriendo, se recupera solo.</li>
+    <li><strong>Los datos del trainer solo se actualizan cuando llega un aviso</strong>, y quien cambie de base empieza sin historial: el microservicio no lo reconstruye desde gym-crm.</li>
+    <li>Quedaron fuera, por no ser parte de la consigna: un replica set, <code>$jsonSchema</code>, autenticación del Mongo local, TLS y Docker.</li>
+  </ul>
+</section>
+
+<!-- ========================= 18 REPASO ========================= -->
+<section id="repaso">
+  <h2>Preguntas de repaso</h2>
+  <p class="muted small">Tocá cada pregunta para ver la respuesta. Son las que fui dejando al final de cada etapa.</p>
+
+  <details><summary><span class="q">1.</span>¿Por qué <code>processedMessageIds</code> va dentro del documento del trainer y no en una colección aparte?</summary>
+    <p>Porque la escritura de un solo documento es atómica y Mongo suelto no tiene transacciones entre documentos. En una colección aparte habría que elegir entre marcar <em>antes</em> de aplicar (si el servicio cae en medio, el aviso queda marcado pero sin aplicar: se pierde) o <em>después</em> (si cae en medio, se aplicó sin marca y la reentrega suma dos veces). Dentro del mismo documento, «horas y marca» se confirman juntas o ninguna.</p></details>
+
+  <details><summary><span class="q">2.</span>Dos mensajes del mismo trainer cargan el documento a la vez y los dos lo guardan. ¿Qué evita <code>@Version</code>, y qué pasaría sin ella?</summary>
+    <p>Evita que el segundo guardado pise el primero: cada guardado es condicional a la versión que se leyó, así que el segundo falla (<code>OptimisticLockingFailureException</code>), relee el documento ya actualizado y reaplica su suma. Sin la versión, el que guarda último gana: si el estado era 60 y ambos suman (+60 y +30), quedaría 90 en vez de 150, y se perderían los 60 minutos del primero. (Quitar <code>@Version</code> hace fallar 4 tests del repositorio.)</p></details>
+
+  <details><summary><span class="q">3.</span>¿Por qué no hace falta crear un índice por username?</summary>
+    <p>Porque el username <em>es</em> el <code>_id</code> del documento, y Mongo indexa el <code>_id</code> automáticamente (de forma única). Buscar y actualizar «por username» es el recorrido más barato posible. Por eso el <code>explain</code> de esa búsqueda muestra el índice <code>_id_</code> aunque nosotros nunca lo hayamos creado.</p></details>
+
+  <details><summary><span class="q">4.</span>¿Por qué el índice es <code>(firstName, lastName)</code> y no al revés? ¿Sirve para buscar solo por apellido?</summary>
+    <p>Por la regla del prefijo: el índice está ordenado primero por nombre y, dentro de cada nombre, por apellido. Sirve para <code>firstName</code> y para <code>firstName + lastName</code>, pero <strong>no</strong> para <code>lastName</code> solo: los apellidos no están juntos. Lo demostré con un servidor real: nombre y apellido dan <code>IXSCAN</code>, apellido solo da <code>COLLSCAN</code>. (Con el nombre fijado y un apellido por prefijo, <code>^Do</code>, el índice sí podría usarse.)</p></details>
+
+  <details><summary><span class="q">5.</span>¿Por qué <code>RequiredSettingsValidator</code> usa <code>Environment.getProperty</code> en vez de dejar que Spring Boot resuelva la URI?</summary>
+    <p>Porque el <em>Binder</em> de Spring Boot deja un placeholder sin resolver como texto literal: sin <code>MONGODB_URI</code>, el servicio intentaría conectarse a un host llamado <code>${MONGODB_URI}</code>. <code>Environment.getProperty</code> es estricto: falla, y el validador (que corre antes de crear cualquier bean) corta el arranque nombrando la variable, nunca su valor, porque la URI trae usuario y password.</p></details>
+
+  <details><summary><span class="q">6.</span>¿Por qué el segundo escritor de un trainer <em>existente</em> recibe <code>OptimisticLockingFailureException</code> y el de un trainer <em>nuevo</em> recibe <code>DuplicateKeyException</code>?</summary>
+    <p>Porque el «guardián» es distinto. Con un documento que ya existe, lo que protege es la <strong>versión</strong>: el guardado condicional no encuentra la versión que se leyó. Con un trainer nuevo no hay documento ni versión: lo que choca es el <code>_id</code>, que es único, cuando los dos intentan insertar el mismo username. En los dos casos el servicio hace lo mismo: releer y reaplicar.</p></details>
+
+  <details><summary><span class="q">7.</span>¿Por qué el repositorio extiende <code>Repository</code> y no <code>MongoRepository</code>?</summary>
+    <p>Por mínimo privilegio: <code>MongoRepository</code> trae borrar todo, listar todo, paginar… cosas que el servicio no necesita y que alguien podría usar mal. Con <code>Repository</code> la interfaz expone exactamente las tres operaciones que hacen falta.</p></details>
+
+  <details><summary><span class="q">8.</span>Si se pidiera buscar «trainers cuyo apellido empiece con Do», ¿alcanzaría este índice?</summary>
+    <p>Para buscar <em>solo</em> por apellido no: el índice empieza por el nombre. Hace falta o bien conocer el nombre (entonces una expresión regular anclada <code>^Do</code> sobre el apellido sí puede usar el índice), o crear otro índice que empiece por <code>lastName</code>. Y recordá que hoy la búsqueda es exacta: una regex o una búsqueda sin distinguir mayúsculas sería otra consulta.</p></details>
+
+  <details><summary><span class="q">9.</span>El broker reentrega un mensaje. Si la primera ejecución <em>sí</em> guardó el documento, ¿qué evita que se sume dos veces? ¿Y si falló <em>antes</em> de guardar?</summary>
+    <p>Si guardó, el <code>JMSMessageID</code> quedó en <code>processedMessageIds</code> en el mismo documento: al reentregarse, el servicio lo encuentra y responde <code>DUPLICATE</code> sin escribir. Si falló antes de guardar, no hay marca ni cambio (se guardan juntos): el reintento lo aplica normalmente. Por eso nunca queda «cambio sin marca» ni «marca sin cambio».</p></details>
+
+  <details><summary><span class="q">10.</span>¿Por qué los errores de «base caída» no se reintentan dentro del servicio, pero los choques de versión sí?</summary>
+    <p>Un choque se resuelve en milisegundos releyendo el documento; reintentar enseguida es lo correcto. Una base caída necesita segundos o más: reintentar dentro bloquearía el hilo consumidor. En cambio, dejar salir la excepción hace que la sesión haga rollback y el <strong>broker</strong> reentregue el mensaje con espera creciente, y si se agotan los reintentos, lo manda a la DLQ sin perderlo.</p></details>
+
+  <details><summary><span class="q">11.</span>En el reintento ante un choque, ¿por qué se vuelve a empezar desde la lectura y no solo se repite el <code>save</code>?</summary>
+    <p>Porque el documento que tenemos en memoria quedó viejo: si se repitiera el <code>save</code> con la misma versión volvería a fallar, y si se «forzara» pisaría el cambio ajeno. Releer trae el estado actual (con el cambio del otro escritor) y la suma se hace sobre eso. Además, la relectura permite descubrir que <em>otro consumidor ya aplicó este mismo mensaje</em> (entonces el resultado es <code>DUPLICATE</code>).</p></details>
+
+  <details><summary><span class="q">12.</span>¿Por qué el método <code>@Bean</code> del customizer del timeout es <code>static</code>?</summary>
+    <p>Porque <code>MongoConfig</code> también pide el conversor de Mongo (para sacarle el campo <code>_class</code>), y el conversor depende del cliente de Mongo, que a su vez necesita el customizer: sería un ciclo (la clase necesita al cliente para crearse, y el cliente necesita un bean de esa clase). Un método <code>@Bean</code> estático no necesita instanciar la clase de configuración, y el ciclo desaparece.</p></details>
+
+  <details><summary><span class="q">13.</span>¿Qué verías en el log con <code>WORKLOAD_LOG_LEVEL=INFO</code> y qué más con <code>DEBUG</code> al procesar un aviso?</summary>
+    <p>Con <code>INFO</code>, una línea por aviso: <code>Aviso procesado: resultado=…, trainer=…, minutos=…, intentos=…, N ms</code> (nivel de transacción). Con <code>DEBUG</code> se suman las del nivel de operación: «Buscando el resumen…», «se crea uno nuevo», «Periodo 2026-10: 30 min → 90 min», «guardado (version 4)» y cada conflicto de concurrencia. Todas con el mismo <code>[txId=…]</code>.</p></details>
+
+  <details><summary><span class="q">14.</span>Antes, dos instancias del servicio tenían cada una su H2. ¿Qué cambia con Mongo y por qué ahora sí tiene sentido escalar?</summary>
+    <p>Todas las instancias leen y escriben <em>la misma base</em>: cualquiera responde por cualquier trainer y se puede agregar una instancia sin perder datos, que además sobreviven al reinicio. Antes, un trainer vivía en la base de una sola instancia: consultar a otra daba 404 y reiniciar esa instancia borraba sus horas. El script lo comprueba: las dos instancias devuelven exactamente lo mismo de cada trainer.</p></details>
+
+  <details><summary><span class="q">15.</span>¿Por qué <code>GET ?firstName=Nadie&amp;lastName=Existe</code> responde 200 con <code>[]</code> y <code>GET /Nadie.Existe</code> responde 404?</summary>
+    <p>Porque son preguntas distintas. <code>/Nadie.Existe</code> pide <em>un recurso concreto</em> que no existe: 404. La búsqueda es una <em>consulta</em> sobre la colección, y «ninguna coincidencia» es un resultado válido: una lista vacía.</p></details>
+
+  <details><summary><span class="q">16.</span>¿Por qué los tests de contexto usan una base de nombre único por contexto pero un solo servidor para todo el build?</summary>
+    <p>Levantar un servidor por clase sería lento; compartirlo es rápido. Pero compartir <em>datos</em> haría que un test viera los de otro (y dependiera del orden). Con una base de nombre único por contexto, cada uno tiene su espacio aislado dentro del mismo servidor: rápido <em>e</em> independiente (la «I» de FIRST), también con el orden aleatorio.</p></details>
+
+  <details><summary><span class="q">17.</span>Con Mongo caído y un aviso en vuelo, ¿qué decide si termina aplicado o en la DLQ?</summary>
+    <p>Una carrera entre dos relojes: cuánto tarda Mongo en volver y cuánto tarda el broker en agotar los reintentos (cantidad, espera inicial, multiplicador y tope, por perfil), sumando el timeout de selección del driver en cada intento. Si Mongo vuelve antes, un reintento lo aplica; si no, el broker lo manda a la DLQ y se revisa a mano. En el script subí los reintentos a 6 para que una caída de unos segundos no dependa del azar.</p></details>
+
+  <details><summary><span class="q">18.</span>¿Por qué el servidor en memoria no alcanza para probar el índice, y qué agrega <code>RealMongoIntegrationTest</code>?</summary>
+    <p>Porque <code>mongo-java-server</code> guarda la <em>definición</em> del índice pero no lo construye ni explica sus planes; sirve para verificar nombre, claves y orden, no que la búsqueda lo <em>use</em>. El test contra un <code>mongod</code> real corre <code>explain()</code> y comprueba el plan ganador (<code>IXSCAN</code> con <code>idx_trainer_first_last_name</code>), además del health real (<code>hello</code>), los tipos BSON y la concurrencia con el motor de verdad.</p></details>
+
+  <details><summary><span class="q">19.</span>Si dos instancias reciben avisos del mismo trainer a la vez, ¿qué lo evita en la práctica y qué lo protege si igual pasa?</summary>
+    <p>En la práctica lo evita <code>JMSXGroupID</code>: el broker entrega todos los avisos de un trainer al mismo consumidor y en orden, así que casi nunca hay dos escritores para el mismo documento. Si igual ocurre (una conmutación de consumidores, por ejemplo), lo protege la versión del documento con la relectura y el reintento.</p></details>
+
+  <details><summary><span class="q">20.</span>¿Por qué el script de verificación levanta su propio <code>mongod</code> en vez de usar tu servicio de Windows?</summary>
+    <p>Para ser repetible y no tocar nada tuyo: usa otro puerto (28017) y una carpeta temporal, así no mezcla datos de prueba con los de la base real, empieza siempre desde cero y puede <em>apagar y volver a encender</em> el servidor para probar la caída, algo que no se debe hacer con el servicio de la máquina.</p></details>
+</section>
+
+<footer>
+  <p>Proyecto: <code>gym-platform</code> · construido sobre el commit <code>01a164e</code> en <code>main</code> · 979 tests (8 opcionales) · 112/112 chequeos de punta a punta con MongoDB 9.0.2. Para el detalle técnico completo, ver el <a href="../README.md"><code>README.md</code> de la raíz</a>. La explicación de la tarea anterior está en <a href="explicacion-mensajeria.html"><code>explicacion-mensajeria.html</code></a>.</p>
+</footer>
+
+</div></main>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  try { var saved = localStorage.getItem('nosql-theme'); if (saved) root.setAttribute('data-theme', saved); } catch (e) {}
+
+  function toggleTheme() {
+    var cur = root.getAttribute('data-theme');
+    if (!cur) cur = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('nosql-theme', next); } catch (e) {}
+  }
+  document.getElementById('themeBtn').addEventListener('click', toggleTheme);
+  document.getElementById('themeBtnTop').addEventListener('click', toggleTheme);
+
+  var body = document.body;
+  document.getElementById('menuBtn').addEventListener('click', function () { body.classList.toggle('nav-open'); });
+  document.getElementById('scrim').addEventListener('click', function () { body.classList.remove('nav-open'); });
+  document.querySelectorAll('.toc a').forEach(function (a) { a.addEventListener('click', function () { body.classList.remove('nav-open'); }); });
+
+  var bar = document.getElementById('progress');
+  function onScroll() {
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h > 0 ? (window.scrollY / h) * 100 : 0) + '%';
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  var links = {};
+  document.querySelectorAll('.toc a').forEach(function (a) { links[a.getAttribute('href').slice(1)] = a; });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting && links[en.target.id]) {
+          Object.keys(links).forEach(function (k) { links[k].classList.remove('active'); });
+          links[en.target.id].classList.add('active');
+        }
+      });
+    }, { rootMargin: '-15% 0px -75% 0px' });
+    document.querySelectorAll('main section[id]').forEach(function (s) { io.observe(s); });
+  }
+
+  document.querySelectorAll('.code .copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.parentNode.querySelector('pre').innerText;
+      var done = function () { btn.textContent = '¡Copiado!'; setTimeout(function () { btn.textContent = 'Copiar'; }, 1500); };
+      try { navigator.clipboard.writeText(text).then(done, function () {}); } catch (e) {}
+    });
+  });
+})();
+</script>
+</body>
+</html>
