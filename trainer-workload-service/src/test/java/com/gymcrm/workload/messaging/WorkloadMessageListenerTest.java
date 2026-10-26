@@ -2,7 +2,7 @@ package com.gymcrm.workload.messaging;
 
 import com.gymcrm.workload.domain.ActionType;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
-import com.gymcrm.workload.service.TrainerWorkloadService;
+import com.gymcrm.workload.service.TrainerTrainingSummaryService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,7 +28,7 @@ class WorkloadMessageListenerTest {
     private static final WorkloadUpdateRequest REQUEST = new WorkloadUpdateRequest("Carlos.Diaz", "Carlos", "Diaz", true,
             LocalDate.of(2026, 10, 16), 45, ActionType.ADD);
 
-    private final TrainerWorkloadService service = mock(TrainerWorkloadService.class);
+    private final TrainerTrainingSummaryService service = mock(TrainerTrainingSummaryService.class);
     private final DeadLetterPublisher deadLetters = mock(DeadLetterPublisher.class);
     private final WorkloadMessageListener listener = new WorkloadMessageListener(service, deadLetters);
 

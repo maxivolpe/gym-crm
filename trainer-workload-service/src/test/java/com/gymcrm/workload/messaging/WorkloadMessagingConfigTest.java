@@ -14,7 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.time.Duration;
@@ -102,13 +102,14 @@ class WorkloadMessagingConfigTest {
     @DisplayName("el log de un fallo al procesar nombra el TIPO de la causa, no el mensaje de la excepcion (puede traer datos)")
     void logDelFallo_noFiltraElMensajeDeLaExcepcion() {
         Throwable failure = new RuntimeException("envoltorio",
-                new DataIntegrityViolationException("Unique index violation VALUES ('Carlos.Diaz')"));
+                new DuplicateKeyException("E11000 duplicate key error collection: workload.trainer_training_summaries "
+                        + "dup key: { _id: \"Carlos.Diaz\" }"));
 
         WorkloadMessagingConfig.logProcessingFailure(failure);
 
         assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.WARN).singleElement().satisfies(event -> {
-            assertThat(event.getFormattedMessage()).contains("DataIntegrityViolationException");
-            assertThat(event.getFormattedMessage()).doesNotContain("Carlos.Diaz").doesNotContain("Unique index");
+            assertThat(event.getFormattedMessage()).contains("DuplicateKeyException");
+            assertThat(event.getFormattedMessage()).doesNotContain("Carlos.Diaz").doesNotContain("E11000");
         });
         assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.DEBUG).hasSize(1);
     }

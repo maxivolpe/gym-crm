@@ -2,7 +2,7 @@ package com.gymcrm.workload.messaging;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
-import com.gymcrm.workload.service.TrainerWorkloadService;
+import com.gymcrm.workload.service.TrainerTrainingSummaryService;
 import jakarta.jms.ConnectionFactory;
 import jakarta.validation.Validator;
 import org.apache.activemq.RedeliveryPolicy;
@@ -120,7 +120,7 @@ public class WorkloadMessagingConfig {
     }
 
     @Bean
-    public WorkloadMessageListener workloadMessageListener(TrainerWorkloadService service,
+    public WorkloadMessageListener workloadMessageListener(TrainerTrainingSummaryService service,
                                                            DeadLetterPublisher deadLetterPublisher) {
         return new WorkloadMessageListener(service, deadLetterPublisher);
     }

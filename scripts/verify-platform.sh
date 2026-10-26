@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Verifica la plataforma COMPLETA con procesos reales: levanta el message-broker (ActiveMQ), el discovery-server, DOS
-# instancias de trainer-workload-service y gym-crm (los jars empaquetados), los hace hablar por la cola y comprueba cada
-# requisito de Task_Messaging (y lo que sigue vigente de Task_Microservices). Cada chequeo imprime [OK] o [FALLA]; el
-# codigo de salida es 0 solo si todos pasan. Dura unos 6-9 minutos.
+# Verifica la plataforma COMPLETA con procesos reales: levanta un MongoDB (mongod), el message-broker (ActiveMQ), el
+# discovery-server, DOS instancias de trainer-workload-service y gym-crm (los jars empaquetados), los hace hablar por la
+# cola y comprueba cada requisito de Task_NoSQL (documento e indices en un mongod REAL, busqueda por nombre, base
+# compartida entre instancias, caida y vuelta de Mongo), de Task_Messaging y lo que sigue vigente de Task_Microservices.
+# Cada chequeo imprime [OK] o [FALLA]; el codigo de salida es 0 solo si todos pasan. Dura unos 8-11 minutos.
 #
 #   mvn clean package -DskipTests        # una vez, para generar los jars
 #   bash scripts/verify-platform.sh
 #
-# Usa puertos propios (28xxx y 61698) para no chocar con instancias que haya levantadas, y secretos descartables.
-# Requiere: JDK 21 (java y jar), curl y openssl (Git Bash, Linux o macOS).
+# Usa puertos propios (28xxx, 28017 para Mongo y 61698) para no chocar con instancias que haya levantadas, y secretos
+# descartables. El mongod que levanta es PROPIO del script (puerto 28017, datos en una carpeta temporal): no toca el
+# servicio de MongoDB de la maquina. Requiere: JDK 21 (java y jar), curl y openssl (Git Bash, Linux o macOS) y MongoDB
+# Community instalado (el script busca mongod en el PATH, en MONGOD_BIN o en C:/Program Files/MongoDB).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,6 +21,7 @@ GYM_PORT=${GYMCRM_PORT:-28080}
 W1_PORT=${WORKLOAD_PORT:-28081}
 W2_PORT=$((W1_PORT + 1))
 BRK_PORT=${BROKER_PORT:-61698}
+MONGO_PORT=${MONGO_PORT:-28017}
 EUR="http://localhost:$EUR_PORT"
 GYM="http://localhost:$GYM_PORT"
 W1="http://localhost:$W1_PORT"
@@ -31,11 +35,19 @@ for jar in "$JAR_BROKER" "$JAR_EUREKA" "$JAR_WORKLOAD" "$JAR_GYM"; do
   [ -f "$jar" ] || { echo "Falta $jar: ejecutar primero  mvn clean package -DskipTests"; exit 2; }
 done
 
-rm -rf "$WORK"; mkdir -p "$WORK/lib"
+# El ejecutable de MongoDB: MONGOD_BIN, el PATH o la carpeta de instalacion de Windows (la version mas nueva).
+MONGOD="${MONGOD_BIN:-$(command -v mongod 2> /dev/null || ls -d /c/Program\ Files/MongoDB/Server/*/bin/mongod.exe 2> /dev/null | sort -V | tail -1)}"
+[ -n "$MONGOD" ] && [ -x "$MONGOD" ] || { echo "No encuentro mongod: instalar MongoDB Community (winget install MongoDB.Server) o definir MONGOD_BIN"; exit 2; }
+
+rm -rf "$WORK"; mkdir -p "$WORK/lib" "$WORK/libw" "$WORK/mongo-data"
 cd "$WORK"   # el broker guarda sus mensajes en ./activemq-data, dentro de esta carpeta descartable
 export BROKER_PASSWORD="$(openssl rand -base64 24)"
 export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"
+# Tolerancia para la caida de Mongo de unos segundos de la seccion L (la politica de cada perfil es mas corta).
+export GYMCRM_WORKLOAD_MESSAGING_REDELIVERY_MAXIMUM_REDELIVERIES=6
 export BROKER_URL="tcp://localhost:$BRK_PORT"
+MONGO_DB="gymcrm_workload_verify"
+export MONGODB_URI="mongodb://localhost:$MONGO_PORT/$MONGO_DB"
 export EUREKA_URL="$EUR/eureka/"
 JSON=(-H 'Content-Type: application/json')
 QUEUE="trainer-workload.updates"
@@ -54,41 +66,62 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 field() { grep -oE "\"$1\":\"[^\"]+\"" | head -1 | cut -d'"' -f4; }
 equals() { [ "$1" = "$2" ]; }
 contains() { printf '%s' "$1" | grep -qF -- "$2"; }
+not_contains() { ! printf '%s' "$1" | grep -qF -- "$2"; }
+matches() { printf '%s' "$1" | grep -qE -- "$2"; }
 is4xx() { [ "$1" -ge 400 ] && [ "$1" -lt 500 ]; }
 lines_with() { grep -acF -- "$1" "$2"; }
 mint() { bash "$ROOT/scripts/service-token.sh" "$@"; }
 
 start_broker() { java -jar "$JAR_BROKER" --gymcrm.broker.port="$BRK_PORT" > "broker$1.log" 2>&1 & BROKER_PID=$!; PIDS+=($BROKER_PID); wait_port "$BRK_PORT" 40; }
-start_workload() { java -jar "$JAR_WORKLOAD" --server.port="$1" > "workload$2.log" 2>&1 & LAST_PID=$!; PIDS+=($LAST_PID); }
+# Las instancias del microservicio comparten UNA base MongoDB; WORKLOAD_LOG_LEVEL=DEBUG en una instancia la hace
+# loguear tambien el nivel de operacion (ver la seccion G).
+start_workload() { WORKLOAD_LOG_LEVEL="${3:-INFO}" java -jar "$JAR_WORKLOAD" --server.port="$1" > "workload$2.log" 2>&1 & LAST_PID=$!; PIDS+=($LAST_PID); }
+
+# mongod PROPIO del script: puerto privado, datos en una carpeta temporal (sobreviven a reiniciarlo, como en un servidor real).
+if command -v cygpath > /dev/null 2>&1; then MONGO_DATA="$(cygpath -w "$WORK/mongo-data")"; else MONGO_DATA="$WORK/mongo-data"; fi
+start_mongo() { "$MONGOD" --port "$MONGO_PORT" --dbpath "$MONGO_DATA" --bind_ip 127.0.0.1 --logpath "$WORK/mongod$1.log" > /dev/null 2>&1 & MONGO_PID=$!; PIDS+=($MONGO_PID); wait_port "$MONGO_PORT" 40; }
 
 # Cliente JMS de prueba (scripts/probe/QueueProbe.java): usa los jars de ActiveMQ que trae el jar del broker.
 ( cd "$WORK/lib" && jar xf "$JAR_BROKER" BOOT-INF/lib )
-if command -v cygpath > /dev/null 2>&1; then PROBE_CP="$(cygpath -w "$WORK/lib/BOOT-INF/lib")\\*"; PROBE_SRC="$(cygpath -w "$ROOT/scripts/probe/QueueProbe.java")"
-else PROBE_CP="$WORK/lib/BOOT-INF/lib/*"; PROBE_SRC="$ROOT/scripts/probe/QueueProbe.java"; fi
+# Cliente MongoDB de prueba (scripts/probe/MongoProbe.java): usa los jars del driver que trae el jar del microservicio.
+( cd "$WORK/libw" && jar xf "$JAR_WORKLOAD" BOOT-INF/lib )
+if command -v cygpath > /dev/null 2>&1; then
+  PROBE_CP="$(cygpath -w "$WORK/lib/BOOT-INF/lib")\\*"; PROBE_SRC="$(cygpath -w "$ROOT/scripts/probe/QueueProbe.java")"
+  MPROBE_CP="$(cygpath -w "$WORK/libw/BOOT-INF/lib")\\*"; MPROBE_SRC="$(cygpath -w "$ROOT/scripts/probe/MongoProbe.java")"
+else
+  PROBE_CP="$WORK/lib/BOOT-INF/lib/*"; PROBE_SRC="$ROOT/scripts/probe/QueueProbe.java"
+  MPROBE_CP="$WORK/libw/BOOT-INF/lib/*"; MPROBE_SRC="$ROOT/scripts/probe/MongoProbe.java"
+fi
 probe() { java -cp "$PROBE_CP" "$PROBE_SRC" "$1" "$BROKER_URL" gymcrm "$BROKER_PASSWORD" "${@:2}" 2>&1; }
 publish_raw() { probe send "$QUEUE" "$1" "$2" | grep -c SENT; }                 # tipo cuerpo
 drain() { probe drain "$1" | grep -E '^MSG|^DRAINED'; }                         # cola
+mprobe() { java -cp "$MPROBE_CP" "$MPROBE_SRC" "$1" "mongodb://localhost:$MONGO_PORT" "$MONGO_DB" trainer_training_summaries "${@:2}" 2>&1 \
+  | grep -a -E '^(INDEX|PLAN|DOC|COUNT|DROPPED)'; }
 
-# Minutos de octubre de 2026 de un trainer, sumando las dos instancias: cada una tiene su propia base H2 en memoria y el
-# trainer vive en una sola (grupos de mensajes), asi que la otra responde 404 (= 0).
+# Minutos de octubre de 2026 de un trainer. Las dos instancias leen la MISMA base, asi que alcanza con preguntarle a la
+# primera que responda; un trainer sin avisos (404) son 0 minutos.
 minutes() {
-  local total=0 v base
+  local v base
   for base in "$W1" "$W2"; do
     v=$(curl -s -H "Authorization: Bearer $READ" "$base/api/trainer-workloads/$1/years/2026/months/10" | grep -oE '"trainingSummaryDuration":[0-9]+' | cut -d: -f2)
-    total=$((total + ${v:-0}))
+    [ -n "$v" ] && { echo "$v"; return; }
   done
-  echo "$total"
+  echo 0
 }
 minutes_is() { [ "$(minutes "$1")" = "$2" ]; }
 READ=$(mint workload:read)
 
 # ---------------------------------------------------------------------------------------------------------------
-section "A. Arranque: broker, Eureka, 2 instancias del microservicio y gym-crm"
+section "A. Arranque: MongoDB, broker, Eureka, 2 instancias del microservicio y gym-crm"
 OUT=$(env -u BROKER_PASSWORD java -jar "$JAR_GYM" --server.port="$GYM_PORT" 2>&1 | grep -a -E "BROKER_PASSWORD" | head -1)
 check "gym-crm sin BROKER_PASSWORD no arranca y nombra la variable" contains "$OUT" "BROKER_PASSWORD"
 OUT=$(env -u BROKER_PASSWORD java -jar "$JAR_WORKLOAD" --server.port="$W1_PORT" 2>&1 | grep -a -E "BROKER_PASSWORD" | head -1)
 check "el microservicio sin BROKER_PASSWORD no arranca y nombra la variable" contains "$OUT" "BROKER_PASSWORD"
+OUT=$(env -u MONGODB_URI java -jar "$JAR_WORKLOAD" --spring.profiles.active=prod --server.port="$W1_PORT" 2>&1 | grep -a -E "MONGODB_URI" | head -1)
+check "el microservicio en prod sin MONGODB_URI no arranca y nombra la variable" contains "$OUT" "MONGODB_URI"
+check "y ese mensaje nunca incluye el password del broker" not_contains "$OUT" "$BROKER_PASSWORD"
 
+check "mongod (propio del script) arranca" start_mongo 1
 java -jar "$JAR_EUREKA" --server.port="$EUR_PORT" > eureka.log 2>&1 & PIDS+=($!)
 start_workload "$W1_PORT" 1; WPID1=$LAST_PID
 wait_port "$W1_PORT" 90
@@ -144,6 +177,14 @@ same_instance() { # cada trainer lo atendio UNA sola instancia (grupos de mensaj
   done
 }
 check "todos los avisos de un mismo trainer los proceso UNA sola instancia (JMSXGroupID)" same_instance
+same_view() { # las dos instancias leen la MISMA base: ven exactamente lo mismo de cada trainer
+  local t a b
+  for t in "${TRAINERS[@]}"; do
+    a=$(curl -s -H "Authorization: Bearer $READ" "$W1/api/trainer-workloads/$t"); b=$(curl -s -H "Authorization: Bearer $READ" "$W2/api/trainer-workloads/$t")
+    [ "$a" = "$b" ] && contains "$a" '"trainingSummaryDuration":90' || return 1
+  done
+}
+check "las dos instancias ven LOS MISMOS datos de cada trainer, aunque uno solo lo procese (base compartida: el escalado es real)" same_view
 
 # ---------------------------------------------------------------------------------------------------------------
 section "D. Orden y compensacion: borrar el trainee publica un DELETE por training"
@@ -179,6 +220,16 @@ check "token en la URL (?access_token=) no se acepta -> 401" equals "$(code "$SU
 check "la API ya no recibe avisos por HTTP: POST sin token -> 401" equals "$(code "${JSON[@]}" -X POST "$W1/api/trainer-workloads" -d '{}')" 401
 check "y con token valido el POST no es un exito (4xx)" is4xx "$(code "${JSON[@]}" -X POST -H "Authorization: Bearer $READ" "$W1/api/trainer-workloads" -d '{}')"
 check "health y Swagger son publicos" test "$(code "$W1/actuator/health")" = 200 -a "$(code -L "$W1/swagger-ui.html")" = 200
+SEARCH="$W1/api/trainer-workloads"
+NAME_QUERY="firstName=Tomas&lastName=Verif"
+check "la busqueda por nombre y apellido sin token -> 401" equals "$(code "$SEARCH?$NAME_QUERY")" 401
+check "la busqueda con un token de otro scope -> 403" equals "$(code -H "Authorization: Bearer $(mint workload:write)" "$SEARCH?$NAME_QUERY")" 403
+check "la busqueda sin apellido -> 400" equals "$(code -H "Authorization: Bearer $READ" "$SEARCH?firstName=Tomas")" 400
+check "la busqueda con el apellido vacio -> 400" equals "$(code -H "Authorization: Bearer $READ" "$SEARCH?firstName=Tomas&lastName=")" 400
+check "la busqueda con token de lectura -> 200 y trae al trainer por su nombre y apellido" \
+  contains "$(curl -s -H "Authorization: Bearer $READ" "$SEARCH?$NAME_QUERY")" "\"trainerUsername\":\"$T1\""
+check "la busqueda sin coincidencias -> 200 con una lista vacia (no 404)" \
+  equals "$(curl -s -H "Authorization: Bearer $READ" "$SEARCH?firstName=Nadie&lastName=Nada")" "[]"
 check "el contrato OpenAPI del microservicio publica solo consultas (sin POST)" bash -c "! curl -s '$W1/v3/api-docs' | grep -q '\"post\"'"
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -191,6 +242,8 @@ check "la respuesta de gym-crm trae X-Transaction-Id" test -n "$TX"
 check "ese id aparece en 3 o mas lineas del log de gym-crm" test "$(lines_with "$TX" gymcrm.log)" -ge 3
 both_logs_have_tx() { [ "$(( $(lines_with "$TX" workload1.log) + $(lines_with "$TX" workload2.log) ))" -ge 2 ]; }
 check "y el MISMO id en 2 o mas lineas de los logs del microservicio (viaja como propiedad del mensaje)" eventually 20 both_logs_have_tx
+transaction_line() { cat workload1.log workload2.log | grep -a -F "$TX" | grep -aq "Aviso procesado: resultado=APPLIED"; }
+check "nivel de TRANSACCION: el log del microservicio trae 'Aviso procesado: resultado=APPLIED' con ese mismo id" eventually 20 transaction_line
 check "el microservicio adopta el id que le mandan en una consulta" \
   contains "$(curl -s -D - -o /dev/null -H "Authorization: Bearer $READ" -H 'X-Transaction-Id: traza-manual-12345678' "$W1/api/trainer-workloads/$T2")" 'traza-manual-12345678'
 check "un id con forma de ataque se reemplaza" \
@@ -211,13 +264,50 @@ check "mes 13 en el microservicio -> 400" equals "$(code -H "Authorization: Bear
 check "metodo no soportado en el microservicio -> 4xx, no 5xx" is4xx "$(code -X PUT -H "Authorization: Bearer $READ" "$W1/api/trainer-workloads")"
 
 # ---------------------------------------------------------------------------------------------------------------
+section "L. MongoDB REAL: documento, indices, plan de la busqueda, y caida y vuelta de la base"
+IDX=$(mprobe indexes)
+printf '%s\n' "$IDX" | sed 's/^/      /'
+check "la coleccion tiene el indice del _id (el username)" contains "$IDX" "INDEX _id_ "
+check "y el indice compuesto (firstName, lastName), en ese orden y no unico" \
+  contains "$IDX" 'INDEX idx_trainer_first_last_name keys={"firstName": 1, "lastName": 1} unique=false'
+PLAN=$(mprobe plan Tomas Verif); PLAN_LAST=$(mprobe plan-last-only Verif)
+printf '      por nombre y apellido: %s\n      solo por apellido:     %s\n' "$PLAN" "$PLAN_LAST"
+check "la busqueda por nombre y apellido USA el indice (plan ganador del explain: IXSCAN)" contains "$PLAN" "PLAN IXSCAN index=idx_trainer_first_last_name"
+check "contraste: por apellido solo NO lo usa (COLLSCAN: el indice empieza por el nombre)" contains "$PLAN_LAST" "PLAN COLLSCAN"
+check "la busqueda por username usa el indice del _id" contains "$(mprobe plan-id "$T2")" "PLAN IXSCAN index=_id_"
+DOC=$(mprobe doc "$T2")
+printf '      %s\n' "$(printf '%s' "$DOC" | cut -c1-260)"
+check "el documento del trainer: _id = su username, y su estado es un boolean" contains "$DOC" "\"_id\": \"$T2\""
+check "tiene el estado como boolean (status: true) y la duracion como numero" matches "$DOC" '"status": true.*"trainingSummaryDuration": [0-9]+'
+check "los anios y los meses estan anidados (years > months) como pide el enunciado" matches "$DOC" '"years": \[\{"year": 2026, "months": \[\{"month": 12'
+check "sin el campo _class de Spring Data" not_contains "$DOC" "_class"
+check "un documento por trainer (8 trainers distintos hasta aca)" contains "$(mprobe count)" "COUNT 8"
+
+# La base cae unos segundos con un aviso en vuelo.
+stop_pid "$MONGO_PID"; sleep 2
+check "con Mongo caido el health del microservicio da 503 (DOWN)" equals "$(code "$W1/actuator/health")" 503
+check "con Mongo caido gym-crm SIGUE operando: el training se acepta (200) y el aviso espera en la cola" equals "$(add_training "$T2" 2026-12-05 25)" 200
+check "con Mongo caido la API de consulta responde 503 (nunca 500)" equals "$(code -H "Authorization: Bearer $READ" "$W1/api/trainer-workloads/$T2")" 503
+HDRS=$(curl -s -D - -o /dev/null -H "Authorization: Bearer $READ" "$W1/api/trainer-workloads/$T2" | tr -d '\r')
+check "el 503 trae Retry-After" matches "$HDRS" '^[Rr]etry-[Aa]fter: 1'
+check "y el X-Transaction-Id para seguir el error en los logs" matches "$HDRS" '^[Xx]-[Tt]ransaction-[Ii]d: .+'
+check "mongod rearranca con los MISMOS datos en disco" start_mongo 2
+check "el microservicio se recupera SOLO (health UP, sin reiniciarlo)" wait_up "$W1" 60
+dec_is() { curl -s -H "Authorization: Bearer $READ" "$W1/api/trainer-workloads/$T2" | grep -qF "\"month\":12,\"trainingSummaryDuration\":$1"; }
+check "el aviso que llego con Mongo caido se aplico al volver (reintento de la cola): diciembre = 50 + 25 = 75 min" eventually 60 dec_is 75
+check "ninguno de esos reintentos termino en la DLQ" contains "$(drain "$DLQ")" "DRAINED 0"
+check "los datos previos sobrevivieron al reinicio de Mongo: 8 trainers" contains "$(mprobe count)" "COUNT 8"
+
+# ---------------------------------------------------------------------------------------------------------------
 section "I. DESACOPLE: con el microservicio caido gym-crm sigue operando, y al volver se pone al dia"
 stop_pid "$WPID1"; stop_pid "$WPID2"; sleep 3
 check "con las 2 instancias caidas, agregar un training -> 200" equals "$(add_training "$T2" 2026-10-16 50)" 200
 check "con las 2 instancias caidas, otro training -> 200" equals "$(add_training "$T2" 2026-10-18 40)" 200
-start_workload "$W1_PORT" 3; WPID1=$LAST_PID
+start_workload "$W1_PORT" 3 DEBUG; WPID1=$LAST_PID
 check "el microservicio vuelve" wait_up "$W1" 120
 check "y procesa lo que se acumulo en la cola mientras estuvo caido (90 min)" eventually 40 minutes_is "$T2" 90
+check "nivel de OPERACION: con WORKLOAD_LOG_LEVEL=DEBUG el microservicio loguea tambien cada paso (buscar, periodo, guardar)" bash -c "grep -aq 'Buscando el resumen del trainer' workload3.log && grep -aq 'min ->' workload3.log && grep -aq 'guardado (version' workload3.log"
+check "y esas lineas de operacion llevan el transactionId" bash -c "grep -a 'Buscando el resumen del trainer' workload3.log | grep -aqE 'txId=[0-9a-zA-Z-]{8,}'"
 
 # ---------------------------------------------------------------------------------------------------------------
 section "J. El BROKER cae: gym-crm es estricto (503), y los avisos publicados antes sobreviven al reinicio"
@@ -237,8 +327,8 @@ back_to_normal() { [ "$(add_training "$T2" 2026-10-22 20)" = 200 ]; }
 check "gym-crm se reconecta SOLO (sin reiniciarlo) y vuelve a publicar" eventually 30 back_to_normal
 start_workload "$W1_PORT" 4; WPID1=$LAST_PID
 check "el microservicio vuelve" wait_up "$W1" 120
-# La base del microservicio es en memoria: la instancia que vio los 90 min murio. La nueva solo ve lo que le llega ahora.
-check "y procesa el aviso que sobrevivio al reinicio del broker y el nuevo (30 + 20 = 50 min en octubre)" eventually 60 minutes_is "$T2" 50
+# La base ahora es MongoDB y persiste: la instancia nueva ve los 90 min que sumo la anterior (con H2 en memoria se perdian).
+check "y procesa el aviso que sobrevivio al reinicio del broker y el nuevo (90 + 30 + 20 = 140 min en octubre)" eventually 60 minutes_is "$T2" 140
 
 # ---------------------------------------------------------------------------------------------------------------
 section "K. Higiene de los logs"
@@ -247,6 +337,8 @@ check "el password del broker no aparece en ningun log" test "$(all_logs | grep 
 check "el secreto de servicio no aparece en ningun log" test "$(all_logs | grep -acF -- "$SERVICE_JWT_SECRET")" = 0
 check "el token del usuario no aparece en el log de gym-crm" test "$(lines_with "$TET" gymcrm.log)" = 0
 check "el token de lectura no aparece en los logs del microservicio" test "$(cat workload*.log | grep -acF -- "$READ")" = 0
+check "la URI de Mongo (mongodb://...) no aparece en ningun log: solo se loguea el nombre de la base" test "$(cat workload*.log | grep -acF -- 'mongodb://')" = 0
+check "el microservicio logueo que verifica los indices de la coleccion (nombre de la base, sin la URI)" bash -c "grep -aq 'Indice listo: idx_trainer_first_last_name' workload1.log"
 dlq_logged_without_content() {
   [ "$(cat workload*.log | grep -a "cola de mensajes muertos" | grep -ac "Mensaje invalido")" -ge 4 ] &&
     ! cat workload*.log | grep -a "cola de mensajes muertos" | grep -q "Roto|SinDuracion"

@@ -6,8 +6,9 @@ import ch.qos.logback.core.read.ListAppender;
 import com.gymcrm.workload.domain.ActionType;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
 import com.gymcrm.workload.security.ServiceJwtProperties;
-import com.gymcrm.workload.service.TrainerWorkloadService;
+import com.gymcrm.workload.service.TrainerTrainingSummaryService;
 import com.gymcrm.workload.support.TestTokens;
+import com.gymcrm.workload.support.WithEmbeddedMongo;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -36,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * (tambien los 401 y 403, que se resuelven antes de llegar a un controller). El trazado de los AVISOS que llegan por la
  * cola (el id viaja como propiedad del mensaje) lo prueba WorkloadConsumerIntegrationTest.
  */
+@WithEmbeddedMongo
 @SpringBootTest
 @AutoConfigureMockMvc
 class TransactionTraceIntegrationTest {
@@ -45,7 +47,7 @@ class TransactionTraceIntegrationTest {
     @Autowired
     private ServiceJwtProperties properties;
     @Autowired
-    private TrainerWorkloadService service;
+    private TrainerTrainingSummaryService service;
 
     private TestTokens tokens;
     private String username;

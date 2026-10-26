@@ -1,6 +1,7 @@
 package com.gymcrm.workload.security;
 
 import com.gymcrm.workload.support.TestTokens;
+import com.gymcrm.workload.support.WithEmbeddedMongo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * La seguridad con la aplicacion completa y tokens REALES firmados con el secreto de los tests: que se
  * rechaza cada tipo de token invalido, que el scope de consulta abre lo suyo y que lo publico sigue publico.
  */
+@WithEmbeddedMongo
 @SpringBootTest
 @AutoConfigureMockMvc
 class SecurityIntegrationTest {

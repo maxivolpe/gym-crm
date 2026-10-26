@@ -1,8 +1,9 @@
 # Gym Platform
 
 Plataforma del Gym CRM sobre Spring Boot: el monolito original (`gym-crm`) y los servicios que se le suman:
-`trainer-workload-service` (calcula las horas mensuales de cada trainer), `discovery-server` (registro Eureka) y, desde
-`Task_Messaging`, `message-broker` (ActiveMQ), por donde `gym-crm` le avisa al microservicio **sin llamarlo**.
+`trainer-workload-service` (calcula las horas mensuales de cada trainer y las guarda en **MongoDB**, desde `Task_NoSQL`),
+`discovery-server` (registro Eureka) y, desde `Task_Messaging`, `message-broker` (ActiveMQ), por donde `gym-crm` le avisa al
+microservicio **sin llamarlo**.
 
 El repo es un **monorepo Maven**: un POM padre (`pom.xml`) que fija versiones y la regla de cobertura, y un modulo por
 servicio. Los servicios **no comparten codigo**: se hablan solo por mensajes (el contrato JSON de mas abajo), y cada uno
@@ -19,9 +20,9 @@ se construye y se arranca por separado.
                                |                              | los retira cuando puede
                                v                              v
                        H2 (local) / PostgreSQL        trainer-workload-service  :8081   <-- GET (consulta, JWT de servicio)
-                                                              |
+                                                              |   (N instancias, todas leen la misma cola)
                                                               v
-                                                       H2 en memoria
+                                                       MongoDB  :27017  (una base COMPARTIDA por las instancias)
 
    discovery-server (Eureka) :8761   <- los dos servicios se registran; ya NO se usa para llamarse (informativo)
 ```
@@ -29,14 +30,15 @@ se construye y se arranca por separado.
 | Modulo | Que es | Puerto |
 |---|---|---|
 | [`gym-crm/`](gym-crm/README.md) | API REST del gimnasio (trainees, trainers, trainings). Publica un aviso por cada training que se agrega o se borra. | 8080 |
-| [`trainer-workload-service/`](trainer-workload-service/) | Microservicio: consume los avisos de la cola, calcula las horas de cada trainer por anio y mes, y las expone por una API de consulta. | 8081 |
+| [`trainer-workload-service/`](trainer-workload-service/) | Microservicio: consume los avisos de la cola, calcula las horas de cada trainer por anio y mes, las guarda como un documento por trainer en MongoDB y las expone por una API de consulta (incluida la busqueda por nombre y apellido). | 8081 |
 | [`message-broker/`](message-broker/) | Broker ActiveMQ Classic embebido, como proceso aparte: usuario y password, mensajes en disco y una cola de mensajes muertos por cola. | 61616 |
 | [`discovery-server/`](discovery-server/) | Servidor Eureka (service discovery). Informativo desde `Task_Messaging`. | 8761 |
 
 ## Como ejecutarlo
 
-Requisitos: **JDK 21**, Maven 3.6.3 o superior y `openssl` (Git Bash, Linux o macOS). No hay Maven Wrapper ni Docker: el
-broker es el modulo `message-broker`, un jar mas.
+Requisitos: **JDK 21**, Maven 3.6.3 o superior, `openssl` (Git Bash, Linux o macOS) y **MongoDB Community** para el
+microservicio (en Windows: `winget install MongoDB.Server`, que lo deja como servicio en `localhost:27017`, sin
+autenticacion). No hay Maven Wrapper ni Docker: el broker es el modulo `message-broker`, un jar mas.
 
 ```bash
 # 1. Construir los jars (con los tests: mvn clean verify)
@@ -47,7 +49,9 @@ export BROKER_PASSWORD="$(openssl rand -base64 24)"         # lo usan el broker,
 export SERVICE_JWT_SECRET="$(openssl rand -base64 48)"      # solo el microservicio (minimo 32 caracteres)
 #   PowerShell:  $env:BROKER_PASSWORD = [Convert]::ToBase64String((1..24 | ForEach-Object { Get-Random -Max 256 }))
 
-# 3. Un servicio por terminal. El orden recomendado es este, pero ya no es obligatorio (ver abajo)
+# 3. Un servicio por terminal. El orden recomendado es este, pero ya no es obligatorio (ver abajo).
+#    MongoDB tiene que estar corriendo (con el servicio de Windows ya lo esta). El perfil `local` usa por defecto
+#    mongodb://localhost:27017/gymcrm_workload_local; para otro servidor: export MONGODB_URI=mongodb://...
 java -jar message-broker/target/message-broker-1.0-SNAPSHOT.jar
 java -jar trainer-workload-service/target/trainer-workload-service-1.0-SNAPSHOT.jar
 java -jar gym-crm/target/gym-crm-1.0-SNAPSHOT.jar
@@ -68,7 +72,7 @@ nombra.
 | Swagger UI de gym-crm | http://localhost:8080/swagger-ui.html |
 | Swagger UI del microservicio (consultas) | http://localhost:8081/swagger-ui.html |
 | Dashboard de Eureka (quien esta registrado) | http://localhost:8761 |
-| Health de cada servicio (incluye el broker) | http://localhost:8080/actuator/health , http://localhost:8081/actuator/health |
+| Health de cada servicio (incluye el broker y, en el microservicio, MongoDB) | http://localhost:8080/actuator/health , http://localhost:8081/actuator/health |
 | Metricas | http://localhost:8080/actuator/prometheus |
 
 **Probar a mano.** Las altas (`POST /api/trainees`, `POST /api/trainers`) son publicas y devuelven un token de usuario; con
@@ -78,6 +82,8 @@ consultar en el microservicio con un token de **servicio** (scope `workload:read
 ```bash
 TOKEN=$(bash scripts/service-token.sh)                       # token de servicio, 30 min
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/trainer-workloads/Carlos.Diaz
+# buscar por nombre y apellido (la consulta que usa el indice de MongoDB)
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:8081/api/trainer-workloads?firstName=Carlos&lastName=Diaz"
 # o pegarlo en el boton "Authorize" de http://localhost:8081/swagger-ui.html
 ```
 
@@ -91,10 +97,13 @@ mvn clean package -DskipTests
 bash scripts/verify-platform.sh
 ```
 
-Levanta el broker, `gym-crm` y **dos instancias** del microservicio como procesos reales (puertos 28xxx, secretos
-descartables) y verifica 77 puntos con `[OK]` / `[FALLA]` cada uno: arranque y registro en Eureka, avisos por la
-cola, escalado entre instancias, mensajes invalidos a la DLQ, el broker y el microservicio caidos, seguridad JWT,
-trazabilidad entre logs, errores sin 500 y la higiene de los logs. Devuelve codigo 0 solo si todo pasa.
+Levanta un `mongod` propio (puerto 28017, datos en una carpeta temporal: no toca el servicio de MongoDB de la maquina), el
+broker, `gym-crm` y **dos instancias** del microservicio como procesos reales (puertos 28xxx, secretos descartables) y
+verifica 112 puntos con `[OK]` / `[FALLA]` cada uno: arranque y registro en Eureka, avisos por la cola, escalado entre
+instancias que comparten la base, mensajes invalidos a la DLQ, la busqueda por nombre y apellido, el documento, los indices y
+el plan de ejecucion (`explain`) en un MongoDB real, Mongo caido y vuelto a levantar con un aviso en vuelo, el broker y el
+microservicio caidos, seguridad JWT, trazabilidad y niveles de log, errores sin 500 y la higiene de los logs. Devuelve codigo 0
+solo si todo pasa.
 
 ## Contrato del mensaje
 
@@ -119,9 +128,10 @@ Cuerpo: JSON de texto.
 | `JMSMessageID` | lo asigna el broker | identifica el mensaje, y se conserva en las reentregas: el consumidor lo usa para no aplicarlo dos veces |
 
 `trainingDuration` va en **minutos** (1 a 1440). `ADD` suma esa duracion al mes de `trainingDate`; `DELETE` la resta, sin
-bajar de cero (un mes que queda en cero desaparece del resumen). Un `DELETE` de un trainer del que nunca hubo un aviso se
-ignora (con un `WARN`): como la base es en memoria y puede haberse reiniciado, rechazarlo bloquearia una operacion
-legitima. Cada aviso trae los datos vigentes del trainer (nombre y estado): se guardan los ultimos.
+bajar de cero (un mes que queda en cero desaparece del resumen, y un anio sin meses, tambien). Un `DELETE` de un trainer
+del que nunca hubo un aviso se ignora (con un `WARN`): puede ser un training viejo de un trainer que este servicio nunca
+vio (base nueva o recien migrada), y rechazarlo bloquearia una operacion legitima de gym-crm. Cada aviso trae los datos
+vigentes del trainer (nombre y estado): se guardan los ultimos.
 
 **API de consulta del microservicio** (solo lectura; scope `workload:read`):
 
@@ -129,6 +139,70 @@ legitima. Cada aviso trae los datos vigentes del trainer (nombre y estado): se g
 |---|---|
 | `GET /api/trainer-workloads/{username}` | `{ trainerUsername, trainerFirstName, trainerLastName, trainerStatus, years: [ { year, months: [ { month, trainingSummaryDuration } ] } ] }`; `404` si nunca hubo un aviso de ese trainer |
 | `GET /api/trainer-workloads/{username}/years/{year}/months/{month}` | `{ trainerUsername, year, month, trainingSummaryDuration }` (0 si ese mes no tuvo entrenamientos) |
+| `GET /api/trainer-workloads?firstName=&lastName=` | lista de resumenes (la misma forma que arriba) de los trainers con ese nombre y apellido **exactos**, por username; `[]` si no hay ninguno (no es un 404); `400` si falta alguno de los dos o esta vacio |
+
+## Task_NoSQL: el microservicio guarda en MongoDB
+
+El resumen de cada trainer es **un documento** de la coleccion `trainer_training_summaries` (antes eran filas H2 en
+memoria). Ejemplo, tal cual esta en la base:
+
+```json
+{
+  "_id": "John.Doe",                       // Trainer Username (es el _id: la busqueda y la actualizacion "por username")
+  "firstName": "John", "lastName": "Doe",  // Trainer First / Last Name
+  "status": true,                          // Trainer Status (boolean)
+  "years": [ { "year": 2026, "months": [ { "month": 10, "trainingSummaryDuration": 120 } ] } ],   // Years List > Months List
+  "processedMessageIds": ["ID:host-1:1:1:1:1"],   // tecnico: los ultimos 50 mensajes aplicados (ver abajo)
+  "version": 4                                     // tecnico: control de concurrencia optimista
+}
+```
+
+| # | Requisito de `Task_NoSQL` | Implementacion | Como se prueba |
+|---|---|---|---|
+| 1 | Esquema Mongo: username, nombre, apellido, status, lista de anios > lista de meses > duracion | `TrainerTrainingSummary` (`@Document`) con `YearSummary` y `MonthSummary` embebidos. `status` es `boolean`; `trainingSummaryDuration` es un numero (minutos, `int`); sin el campo `_class` de Spring Data | `TrainerTrainingSummaryTest` (reglas, sin base), `TrainerTrainingSummaryMongoMappingTest` (el documento crudo: nombres y tipos) |
+| 2 | Repositorio que busca y actualiza el documento por username | `TrainerTrainingSummaryRepository`: `findByUsername`, `save` (inserta o actualiza con `@Version`) y la busqueda por nombre. Extiende `Repository`, no `MongoRepository`: solo expone lo que el servicio usa | `TrainerTrainingSummaryRepositoryTest` |
+| 3.a-e | Procesar el evento: buscar al trainer; si no existe, crearlo con el anio y el mes de la fecha y la duracion; si existe, ubicar el anio y el mes (crearlos si faltan), **sumar** la duracion y guardar | `TrainerTrainingSummaryServiceImpl.updateWorkload`. `DELETE` (agregado en `Task_Microservices`) resta del mismo mes, sin bajar de cero | `TrainerTrainingSummaryServiceImplTest` (el flujo con un repositorio falso), `TrainerTrainingSummaryServiceMongoTest` (de punta a punta, con hilos reales) |
+| N1 | Indice para buscar por nombre y apellido | Indice compuesto `idx_trainer_first_last_name` = `{firstName: 1, lastName: 1}`, declarado en el documento y creado al arrancar por `MongoIndexInitializer` (si no se puede crear, el servicio no arranca). La consulta que lo usa es `GET /api/trainer-workloads?firstName=&lastName=`. El username no necesita indice propio: es el `_id` | `MongoIndexInitializerTest` (nombre, claves y orden); `RealMongoIntegrationTest` y `verify-platform.sh`: el `explain` de un `mongod` real muestra **IXSCAN** con ese indice (y COLLSCAN si se busca solo por apellido, porque el indice empieza por el nombre) |
+| N2 | Validaciones requeridas | Tres capas: el DTO del mensaje (`@NotBlank`, `@Positive`, `@Max(1440)`, fecha obligatoria), las reglas del documento (minutos positivos, `addExact` contra desbordes) y Bean Validation sobre el documento justo antes de guardarlo (`ValidatingMongoEventListener`): un documento invalido no llega a la base | `WorkloadUpdateRequestTest`, `WorkloadMessageFuzzTest`, `TrainerTrainingSummaryMongoMappingTest` |
+| N3 / N4 | Duracion numerica; status booleano | `int trainingSummaryDuration`, `boolean active` guardado como `status` | `TrainerTrainingSummaryMongoMappingTest`, `RealMongoIntegrationTest` (tipos BSON en un servidor real) |
+| N5 | Tests unitarios | ver "Pruebas" | |
+| N6 | Dos niveles de logging, con el `transactionId` | ver "Logging y trazabilidad" | `TrainerTrainingSummaryServiceImplTest`, `verify-platform.sh` (secciones G e I) |
+
+### Sin transacciones: `version` y `processedMessageIds`
+
+MongoDB standalone no tiene transacciones entre documentos, pero **la escritura de un solo documento es atomica**. El
+servicio se apoya en eso para las dos cosas que el modelo relacional resolvia con una transaccion y un bloqueo de fila:
+
+- **Dos escritores a la vez** (una conmutacion de consumidores, dos instancias que se cruzan): el documento lleva un
+  `version`. Se lee, se modifica en memoria y se guarda *solo si la version no cambio*; si cambio
+  (`OptimisticLockingFailureException`), o si dos hilos creaban al mismo trainer nuevo (`DuplicateKeyException`), se **vuelve a
+  leer** y se reaplica el cambio (hasta 10 intentos, con una espera corta al azar). Un cambio ajeno nunca se pisa. En la
+  practica casi no pasa: los avisos de un trainer llegan en orden y al mismo consumidor (`JMSXGroupID`).
+- **Mensajes repetidos** (ActiveMQ entrega *al menos una vez*): el `JMSMessageID` de cada aviso aplicado se guarda en el
+  **mismo documento** que el cambio de horas (`processedMessageIds`), asi que "horas y marca" se confirman juntas o no se
+  confirma ninguna. Se recuerdan los ultimos **50** por trainer: una reentrega solo puede ser de los ultimos mensajes (el que
+  quedo sin confirmar al broker y los que venian por delante), y asi el documento no crece sin limite.
+
+### Escalado: ahora si comparten los datos
+
+Antes cada instancia tenia su propia base H2 y los trainers vivian en una sola. Ahora **todas las instancias leen y escriben la
+misma base MongoDB**: cualquiera responde las consultas de cualquier trainer, y se puede agregar una instancia sin perder datos.
+Los datos tambien **sobreviven a un reinicio** del microservicio.
+
+### Manejo de errores de la base
+
+| Situacion | Que pasa |
+|---|---|
+| Mongo no responde (`serverSelectionTimeout`: 3 s en local, 5 s en dev y stg, 10 s en prod, para cubrir una eleccion de primario) | La API responde **503** con `Retry-After` y el `transactionId`, nunca un 500 ni el mensaje de la base. El health del servicio pasa a DOWN. Un aviso en la cola se reintenta con espera creciente y, si Mongo vuelve a tiempo, se aplica; si se agotan los reintentos, va a la DLQ |
+| Mongo vuelve | El servicio se **recupera solo**, sin reiniciarlo |
+| Choque de escrituras | Se relee y se reaplica (arriba); agotados los 10 intentos, `ConcurrentWorkloadUpdateException` y el aviso vuelve a la cola |
+| Falta `MONGODB_URI` en stg o prod | El servicio **no arranca** y el mensaje nombra la variable (nunca su valor: la URI trae usuario y password) |
+| No se pueden crear los indices (por ejemplo, Mongo caido **al arrancar**: tras el timeout de seleccion de servidor) | El servicio **no arranca**, en vez de funcionar sin el indice y responder lento en silencio. Distinto del broker: si Mongo cae con el servicio ya funcionando, no hace falta reiniciarlo. Para arrancar sin tocar los indices: `--gymcrm.workload.mongo.ensure-indexes=false` |
+
+### Inspeccionar la base
+
+La instalacion de MongoDB Community no trae `mongosh`. Opciones: MongoDB Compass, o el cliente de prueba del repo,
+[`scripts/probe/MongoProbe.java`](scripts/probe/MongoProbe.java) (`indexes`, `plan`, `doc`, `count`; ver su cabecera).
 
 ## Task_Messaging: requisitos y donde estan
 
@@ -141,7 +215,7 @@ legitima. Cada aviso trae los datos vigentes del trainer (nombre y estado): se g
 
 | Criterio especifico | Como se cumple |
 |---|---|
-| **Manejo de errores de los mensajes** | Tres destinos claros. (a) *Invalido* (JSON roto, sin tipo, informacion requerida ausente): va directo a la DLQ, sin reintentos inutiles, con `dlqReason`. (b) *Falla pasajera* al aplicarlo (p. ej. la base no responde): la sesion hace rollback y el broker lo reentrega con espera creciente (0,5 s, 1 s, 2 s... tope configurable); agotados los reintentos, el broker lo manda a la **misma** DLQ. (c) *Entrega repetida* (el servicio aplica el aviso y se cae antes de confirmarle al broker): el `JMSMessageID` queda marcado en la misma transaccion que el cambio, y la reentrega se ignora. Si publicar en la DLQ falla, el original no se confirma: nunca se pierde un mensaje |
+| **Manejo de errores de los mensajes** | Tres destinos claros. (a) *Invalido* (JSON roto, sin tipo, informacion requerida ausente): va directo a la DLQ, sin reintentos inutiles, con `dlqReason`. (b) *Falla pasajera* al aplicarlo (p. ej. la base no responde): la sesion hace rollback y el broker lo reentrega con espera creciente (0,5 s, 1 s, 2 s... tope configurable); agotados los reintentos, el broker lo manda a la **misma** DLQ. (c) *Entrega repetida* (el servicio aplica el aviso y se cae antes de confirmarle al broker): el `JMSMessageID` queda marcado en el mismo documento de Mongo que el cambio de horas, y la reentrega se ignora. Si publicar en la DLQ falla, el original no se confirma: nunca se pierde un mensaje |
 | **Configuracion JMS por entorno (perfiles)** | `local` / `dev` / `stg` / `prod` en los tres modulos que hablan con el broker: ver "Perfiles y entornos"; cada perfil se resuelve y se verifica en `ProfileConfigurationTest` (gym-crm y microservicio), sin necesitar un broker |
 | **Escalado horizontal de los consumidores** | Competing consumers sobre una sola cola: `gymcrm.workload.messaging.consumers` hilos por instancia, y se levantan mas instancias del servicio. El `JMSXGroupID` (= trainer) mantiene **todos los avisos de un trainer en un solo consumidor y en orden**, asi que escalar no desordena un `ADD` y el `DELETE` que lo compensa. Verificado con 2 instancias reales (cada trainer lo atendio una sola) y con un test que, sin el grupo, falla |
 | **JSON para la serializacion** | `MappingJackson2MessageConverter` (Spring) en modo texto, con el `ObjectMapper` de Boot. El tipo viaja como identificador logico (`_type`) y el conversor **solo acepta ese**: Spring, ante un identificador desconocido, lo toma como un nombre de clase y la instancia (lo encontro `WorkloadMessageFuzzTest`) |
@@ -192,7 +266,7 @@ cola trainer-workload.updates --> contenedor (N consumidores, sesion transaccion
    | valido                                    | invalido (JSON roto, sin tipo, falta informacion requerida)
    v                                           v
  aplica el aviso + marca el JMSMessageID     DeadLetterPublisher --> DLQ.trainer-workload.updates
- (en UNA transaccion de base)                  (cuerpo original + dlqReason, dlqOriginalQueue, dlqOriginalMessageId)
+ (en UN documento de MongoDB: atomico)          (cuerpo original + dlqReason, dlqOriginalQueue, dlqOriginalMessageId)
    |
    +-- falla pasajera --> rollback --> el broker reentrega (espera creciente) --> agotados los reintentos: misma DLQ
 ```
@@ -201,8 +275,8 @@ cola trainer-workload.updates --> contenedor (N consumidores, sesion transaccion
   Spring JMS no tiene un manejador de errores que pueda descartar un mensaje (eso es de Rabbit y Kafka), y lanzar haria
   que el broker reintente algo que nunca se va a poder leer. El motivo nombra los campos o el error de formato, nunca los
   valores, y no tiene saltos de linea.
-- **Idempotencia.** ActiveMQ entrega *al menos una vez*. La tabla `processed_messages` guarda el `JMSMessageID` en la misma
-  transaccion que el cambio de horas: "tiene marca" significa exactamente "ya se aplico".
+- **Idempotencia.** ActiveMQ entrega *al menos una vez*. El `JMSMessageID` se guarda en `processedMessageIds`, dentro del mismo
+  documento del trainer que el cambio de horas (una escritura atomica): "tiene marca" significa exactamente "ya se aplico".
 - **Revisar la DLQ.** En la consola de ActiveMQ o con cualquier cliente JMS: cada mensaje conserva su cuerpo original (para
   corregirlo y reenviarlo a `trainer-workload.updates`) y las propiedades `dlqReason` (invalidos) o
   `dlqDeliveryFailureCause` (reintentos agotados; la causa real esta en el log del servicio).
@@ -219,11 +293,17 @@ entorno, y si falta una obligatoria, el servicio **no arranca** y el mensaje la 
 | Broker (`BROKER_URL`) | `tcp://localhost:61616` | igual, por defecto | **obligatoria** | **obligatoria** |
 | Password (`BROKER_PASSWORD`) | obligatorio | obligatorio | obligatorio | obligatorio |
 | Usuario (`BROKER_USERNAME`) | `gymcrm` por defecto | igual | igual | igual |
+| Microservicio: MongoDB (`MONGODB_URI`) | `mongodb://localhost:27017/gymcrm_workload_local` por defecto | `.../gymcrm_workload_dev` por defecto | **obligatoria** | **obligatoria** |
+| Microservicio: espera por un servidor de Mongo | 3 s | 5 s | 5 s | 10 s (cubre una eleccion de primario) |
 | gym-crm: timeout de envio | 3 s | 5 s | 3 s | 2 s |
 | Microservicio: consumidores por instancia | 2 | 2 | 3 | 5 |
 | Microservicio: prefetch | 5 | 5 | 5 | 10 |
 | Microservicio: reintentos antes de la DLQ | 3 (0,5 s, x2, tope 10 s) | 2 (0,3 s) | 3 | 5 (tope 30 s) |
 
+- `MONGODB_URI` trae usuario y password en stg y prod (`mongodb://usuario:password@host:27017/base?authSource=admin`; con un
+  replica set, todos sus miembros y `&replicaSet=...`): sale solo de la variable de entorno, nunca se loguea (solo el nombre de
+  la base) y los mensajes de error nombran la variable, no su valor. Los avisos de la cola se aplican con la misma politica de
+  reintentos si Mongo no responde un momento (tabla de arriba).
 - Con mas de un broker, `BROKER_URL` usa el transporte `failover`:
   `failover:(tcp://broker1:61616,tcp://broker2:61616)?timeout=3000`.
 - El broker (`message-broker`) se configura por variables: `BROKER_PASSWORD` (obligatoria), `BROKER_USERNAME`,
@@ -252,6 +332,14 @@ entorno, y si falta una obligatoria, el servicio **no arranca** y el mensaje la 
 - **Nivel operacion** (dentro del request o del mensaje): lo que hace cada capa: el training que se creo, el aviso
   publicado, el aviso recibido, el workload actualizado, un mensaje enviado a la DLQ, una compensacion. Niveles: `DEBUG`
   detalle, `INFO` eventos de negocio, `WARN` rechazos y desfases recuperables, `ERROR` solo lo que pide intervencion manual.
+- **En el microservicio, para cada aviso de la cola** (`Task_NoSQL`, Note 6). *Nivel transaccion* (`INFO`): una linea por
+  aviso, `Aviso procesado: resultado=APPLIED|DUPLICATE|IGNORED, trainer=..., accion=..., minutos=..., periodo=..., mensaje=...,
+  intentos=..., N ms`. *Nivel operacion* (`DEBUG`, con `WORKLOAD_LOG_LEVEL=DEBUG`): cada paso interno (`Buscando el resumen
+  del trainer`, `se crea uno nuevo`, `Periodo 2026-10: 60 min -> 90 min (ADD 30 min)`, `guardado (version 3)`, un conflicto de
+  concurrencia con su causa). Los comandos crudos que viajan a Mongo se ven con
+  `logging.level.org.springframework.data.mongodb.core.MongoTemplate=DEBUG`. Todas las lineas llevan el `[txId=...]` del
+  mensaje, y solo contienen usernames, ids y numeros: nunca la URI de Mongo ni sus credenciales (de la base solo se loguea
+  el nombre).
 - **`transactionId`.** `gym-crm` genera uno por request, lo pone en el MDC (aparece solo en *todas* las lineas del hilo,
   `[txId=...]`) y lo devuelve en la cabecera `X-Transaction-Id` y en el cuerpo de todo error. Ahora viaja al microservicio
   **como propiedad del mensaje**, y el consumidor lo adopta mientras procesa el aviso, asi que una operacion se sigue en los
@@ -282,7 +370,7 @@ grep "38923a7e-9638-486b-9b56-aadaf3d68e1a" gym-crm.log trainer-workload.log
 | Servicio | UI | Contrato |
 |---|---|---|
 | `gym-crm` | `http://localhost:8080/swagger-ui.html` | `/v3/api-docs` |
-| `trainer-workload-service` | `http://localhost:8081/swagger-ui.html` | `/v3/api-docs` (solo las dos consultas) |
+| `trainer-workload-service` | `http://localhost:8081/swagger-ui.html` | `/v3/api-docs` (solo las tres consultas) |
 
 Cada operacion documenta sus codigos de respuesta reales (en gym-crm, tambien los 502/503/504 del broker), el esquema de
 seguridad Bearer (boton *Authorize*) y la cabecera `X-Transaction-Id`. Un test por servicio verifica el contrato.
@@ -297,12 +385,23 @@ mvn -pl gym-crm -am verify  # un solo modulo
 | Modulo | Tests | Cobertura de lineas |
 |---|---|---|
 | `gym-crm` | 617 | 98,6 % |
-| `trainer-workload-service` | 241 | 98,6 % |
+| `trainer-workload-service` | 333 (8 de ellos opcionales, contra un `mongod` real) | 99,3 % |
 | `message-broker` | 23 | 100 % |
 | `discovery-server` | 6 | 100 % |
 
-- **Capas:** unitarios (Mockito, sin Spring), de slice (`@WebMvcTest`, `@DataJpaTest`) y de integracion con el contexto
-  completo y una base H2 real.
+- **Capas:** unitarios (Mockito, sin Spring), de slice (`@WebMvcTest`, `@DataMongoTest`) y de integracion con el contexto
+  completo y un servidor MongoDB real.
+- **MongoDB en los tests.** Los de integracion usan [mongo-java-server](https://github.com/bwaldvogel/mongo-java-server), un
+  servidor que habla el protocolo real de Mongo y corre **dentro de la JVM del test** (`EmbeddedTestMongo`): sin descargas ni
+  Docker, rapido y repetible. `@WithEmbeddedMongo` comparte un servidor en todo el build y le da a cada contexto una base de
+  nombre unico. Como es una reimplementacion (no construye los indices, no entiende el comando `hello` del health de Spring
+  Boot, no muestra planes), hay un grupo **opcional** de tests contra un `mongod` real:
+  `RealMongoIntegrationTest` (indice con `explain()`, health UP, tipos BSON, concurrencia). Se activa con la variable
+  `MONGODB_TEST_URI` y, sin ella, se omite:
+
+```bash
+MONGODB_TEST_URI=mongodb://localhost:27017 mvn -pl trainer-workload-service test -Dtest=RealMongoIntegrationTest
+```
 - **La mensajeria se prueba con un broker ActiveMQ REAL dentro de la JVM** (`EmbeddedTestBroker`, con usuario y password; el del
   microservicio con la misma politica de DLQ que `message-broker`), no con mocks de JMS: permite publicar de verdad, leer lo que llego a la cola,
   hacer que el broker tarde (timeout de confirmacion), apagarlo (503) o dejar que un mensaje agote sus reintentos y aparezca
@@ -311,10 +410,13 @@ mvn -pl gym-crm -am verify  # un solo modulo
 - **Mutaciones.** Los cambios mas delicados se probaron rompiendolos a proposito y comprobando que algun test falla:
   la politica de DLQ y la autenticacion del broker, `JMSXGroupID`, la clasificacion 503/504, el chequeo de mensajes
   repetidos, la sesion transaccional y el envio de invalidos a la DLQ.
-- **Concurrencia:** dos avisos simultaneos del mismo trainer no pierden minutos (bloqueo de fila, y alta de trainer nuevo con
-  `persist` + un reintento); la misma entrega repetida desde 8 hilos a la vez se aplica una sola vez.
-- **Independencia (FIRST):** cada test usa datos propios (usernames unicos, bases H2 con nombre propio, un broker en un
-  puerto libre).
+- **Concurrencia:** varios avisos simultaneos del mismo trainer (nuevo o existente, con ADD y DELETE mezclados) no pierden
+  minutos (`@Version` + reintento desde la lectura); el mismo mensaje entregado a 6 hilos a la vez se aplica una sola vez. Se
+  prueba con hilos reales, tanto en el servidor en memoria como en un `mongod` real.
+- **Base caida:** `MongoUnavailableIntegrationTest` apaga el servidor Mongo con la aplicacion completa corriendo (503 con
+  `Retry-After`, sin filtrar nada) y lo vuelve a encender (el servicio se recupera solo).
+- **Independencia (FIRST):** cada test usa datos propios (usernames unicos, una base Mongo de nombre unico por contexto, un
+  broker en un puerto libre).
 - **De punta a punta:** `scripts/verify-platform.sh` (ver arriba).
 
 ## Decisiones de diseno y limitaciones conocidas
@@ -333,12 +435,21 @@ mvn -pl gym-crm -am verify  # un solo modulo
   retiene la conexion hasta que el broker confirma (hasta `send-timeout`), y borrar un trainee con N trainings hace N
   confirmaciones seguidas dentro de la misma transaccion. Con el broker sano son milisegundos; con un broker lento, el pool
   de conexiones se agota antes que el tiempo: por eso el timeout es corto (2 s en prod) y es una propiedad por perfil.
-- **Cada instancia del microservicio tiene su propia base H2 en memoria** (decision de `Task_Microservices`). Los consumidores
-  escalan, y los grupos de mensajes mantienen a cada trainer en una sola instancia, pero los datos **no se comparten**: para
-  escalar de verdad hay que pasar a una base compartida (el modelo JPA ya lo permite cambiando propiedades). Los datos se
-  pierden al reiniciar el microservicio (lo pide el enunciado).
-- **`processed_messages` crece sin limite** (una fila por mensaje). Con una base en memoria lo acota la vida del proceso; con
-  una base persistente haria falta purgar las filas viejas (un mensaje solo se reentrega durante sus reintentos).
+- **MongoDB standalone, sin transacciones entre documentos.** Todo lo que tiene que ser atomico vive en UN documento (las
+  horas y la marca del mensaje aplicado). Si se pasa a un replica set (recomendado en prod, ver `MONGODB_URI`), el modelo
+  sigue valiendo tal cual. No hay replica set en el repo ni en los tests.
+- **La idempotencia recuerda los ultimos 50 mensajes por trainer** (`processedMessageIds`), no todos. Es suficiente porque los
+  avisos de un trainer se procesan de a uno y en orden, y una reentrega solo puede ser de los ultimos; no cubriria un mensaje
+  reentregado despues de que pasaron mas de 50 posteriores del mismo trainer (el broker no reentrega mensajes viejos ya
+  confirmados).
+- **El esquema lo valida la aplicacion, no la base.** MongoDB acepta cualquier documento: la validacion (Bean Validation sobre
+  el documento antes de guardar, mas las reglas del agregado) esta en el servicio. Un cliente que escriba directo en la
+  coleccion se salta esas reglas; no hay `$jsonSchema` en la coleccion.
+- **Un documento por trainer, con todos sus anios y meses.** Crece con los anios de actividad del trainer (unos pocos
+  elementos por anio): muy lejos del limite de 16 MB de un documento. La busqueda por nombre es **exacta** (distingue
+  mayusculas); una busqueda parcial o sin distinguir mayusculas no aprovecharia el indice.
+- **Los datos del trainer solo se actualizan cuando llega un aviso** (ver mas abajo), y quien cambie `MONGODB_URI` de base
+  empieza sin historial: el microservicio no lo reconstruye desde gym-crm.
 - **Entrega *al menos una vez***, no *exactamente una*: la idempotencia por `JMSMessageID` la hace efectiva para las horas.
   Un mensaje invalido se publica en la DLQ *antes* de confirmar el original, asi que, si el servicio cae justo en medio,
   podria quedar duplicado en la DLQ (no se pierde).
@@ -356,12 +467,14 @@ mvn -pl gym-crm -am verify  # un solo modulo
 ## Estructura del repositorio
 
 ```
-pom.xml                      POM padre: versiones (Spring Cloud, jjwt, springdoc) y regla de cobertura
+pom.xml                      POM padre: versiones (Spring Cloud, jjwt, springdoc, mongo-java-server) y regla de cobertura
 scripts/
   service-token.sh           fabrica un token de servicio para consultar el microservicio a mano
-  verify-platform.sh         levanta el broker, gym-crm y 2 microservicios y verifica la plataforma completa
+  verify-platform.sh         levanta mongod, el broker, gym-crm y 2 microservicios y verifica la plataforma completa
+  probe/QueueProbe.java      cliente JMS de prueba (publicar, leer la DLQ) para verify-platform.sh
+  probe/MongoProbe.java      cliente MongoDB de prueba (indices, plan de ejecucion, documentos) para verify-platform.sh
 message-broker/              ActiveMQ embebido: BrokerConfig (auth, KahaDB, DLQ por cola), BrokerProperties
 discovery-server/            Eureka
-trainer-workload-service/    domain / repository / service / controller (consulta) / dto / mapper / messaging / security / web.logging / config
+trainer-workload-service/    domain (documento Mongo) / repository / service / controller (consulta) / dto / mapper / messaging / security / web.logging / config (Mongo, indices)
 gym-crm/                     el servicio original + integration/workload (publicacion en la cola, notificador con compensacion)
 ```

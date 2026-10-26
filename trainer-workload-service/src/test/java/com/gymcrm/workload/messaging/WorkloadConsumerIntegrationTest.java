@@ -2,11 +2,11 @@ package com.gymcrm.workload.messaging;
 
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
 import com.gymcrm.workload.exception.TrainerWorkloadNotFoundException;
-import com.gymcrm.workload.repository.ProcessedMessageRepository;
-import com.gymcrm.workload.service.TrainerWorkloadService;
+import com.gymcrm.workload.service.TrainerTrainingSummaryService;
 import com.gymcrm.workload.support.EmbeddedTestBroker;
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.TextMessage;
+import com.gymcrm.workload.support.WithEmbeddedMongo;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -46,8 +46,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * mensajeria: mensajes invalidos a la DLQ, reintentos de las fallas pasajeras, escalado con varios consumidores sin
  * perder el orden por trainer, y que un mensaje reentregado no cuente dos veces.
  */
+@WithEmbeddedMongo
 @SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:h2:mem:consumerit;DB_CLOSE_DELAY=-1",
         "gymcrm.workload.messaging.enabled=true",
         "gymcrm.workload.messaging.consumers=3",
         "gymcrm.workload.messaging.redelivery.maximum-redeliveries=2",
@@ -77,14 +77,12 @@ class WorkloadConsumerIntegrationTest {
     @Autowired
     private ConnectionFactory connectionFactory;
     @Autowired
-    private ProcessedMessageRepository processedMessages;
-    @Autowired
     private JmsListenerEndpointRegistry listenerRegistry;
     @Autowired
     private MockMvc mockMvc;
     // Un espia sobre el servicio REAL: deja pasar las llamadas y permite hacerlas fallar a proposito.
     @MockitoSpyBean
-    private TrainerWorkloadService service;
+    private TrainerTrainingSummaryService service;
 
     private JmsTemplate sender;
     private JmsTemplate reader;
@@ -186,18 +184,18 @@ class WorkloadConsumerIntegrationTest {
     void conVariosConsumidores_seConservaElOrdenPorTrainer() {
         String prefix = "orden." + UUID.randomUUID().toString().substring(0, 6) + ".";
         int trainers = 40;
-        long before = processedMessages.count();
         for (int i = 0; i < trainers; i++) {
             publishNotice(prefix + i, "ADD", 60);
             publishNotice(prefix + i, "DELETE", 60);
         }
 
-        await().atMost(WAIT).untilAsserted(() ->
-                assertThat(processedMessages.count() - before).isEqualTo(trainers * 2L));
-        for (int i = 0; i < trainers; i++) {
-            // 0 = se sumo y se resto. Si un DELETE se procesara antes que su ADD quedaria en 60 (o sin trainer: -1).
-            assertThat(octoberMinutes(prefix + i)).as("trainer %s", prefix + i).isZero();
-        }
+        // 0 = se sumo y se resto. Si un DELETE se procesara antes que su ADD, este se IGNORARIA (trainer desconocido: -1) y el
+        // ADD lo dejaria en 60: nunca llegaria a 0. Por eso esperar a que TODOS esten en 0 prueba el orden.
+        await().atMost(WAIT).untilAsserted(() -> {
+            for (int i = 0; i < trainers; i++) {
+                assertThat(octoberMinutes(prefix + i)).as("trainer %s", prefix + i).isZero();
+            }
+        });
     }
 
     @Test

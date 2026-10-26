@@ -47,6 +47,7 @@
         <!-- Librerias fuera del BOM de Boot: la version se fija una sola vez, aca. -->
         <jjwt.version>0.13.0</jjwt.version>
         <springdoc.version>2.7.0</springdoc.version>
+        <mongo-java-server.version>1.47.0</mongo-java-server.version>
 
         <!-- Spring Cloud (Eureka y load balancer). Cada "release train" de Spring
              Cloud es compatible con UNA linea de Spring Boot: la 2024.0.x es la de Boot 3.4.x (la de
@@ -93,6 +94,15 @@
                 <groupId>org.springdoc</groupId>
                 <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
                 <version>${springdoc.version}</version>
+            </dependency>
+
+            <!-- Servidor MongoDB escrito en Java (habla el protocolo real de Mongo), para los tests de integracion del
+                 trainer-workload-service (Task_NoSQL): vive dentro de la JVM del test, sin descargas ni Docker. Fuera
+                 del BOM de Boot. -->
+            <dependency>
+                <groupId>de.bwaldvogel</groupId>
+                <artifactId>mongo-java-server</artifactId>
+                <version>${mongo-java-server.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

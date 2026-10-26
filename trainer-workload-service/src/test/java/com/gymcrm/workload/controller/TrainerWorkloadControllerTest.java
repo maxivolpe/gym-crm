@@ -10,7 +10,7 @@ import com.gymcrm.workload.security.RestAccessDeniedHandler;
 import com.gymcrm.workload.security.RestAuthenticationEntryPoint;
 import com.gymcrm.workload.security.SecurityConfig;
 import com.gymcrm.workload.security.ServiceJwtProperties;
-import com.gymcrm.workload.service.TrainerWorkloadService;
+import com.gymcrm.workload.service.TrainerTrainingSummaryService;
 import com.gymcrm.workload.support.TestTokens;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -56,7 +56,7 @@ class TrainerWorkloadControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private TrainerWorkloadService service;
+    private TrainerTrainingSummaryService service;
 
     @Autowired
     private ServiceJwtProperties properties;
@@ -96,6 +96,66 @@ class TrainerWorkloadControllerTest {
     }
 
     @Test
+    @DisplayName("GET de la busqueda por nombre y apellido devuelve la lista de resumenes que coinciden")
+    void get_busquedaPorNombre_devuelveLaLista() throws Exception {
+        when(service.findByName("John", "Doe")).thenReturn(List.of(
+                new TrainerWorkloadResponse("John.Doe", "John", "Doe", true,
+                        List.of(new YearWorkload(2026, List.of(new MonthWorkload(10, 120))))),
+                new TrainerWorkloadResponse("John.Doe2", "John", "Doe", false, List.of())));
+
+        mockMvc.perform(get("/api/trainer-workloads").param("firstName", "John").param("lastName", "Doe")
+                        .with(tokens.asReader()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].trainerUsername").value("John.Doe"))
+                .andExpect(jsonPath("$[0].years[0].months[0].trainingSummaryDuration").value(120))
+                .andExpect(jsonPath("$[1].trainerStatus").value(false));
+    }
+
+    @Test
+    @DisplayName("GET de la busqueda sin coincidencias responde 200 con una lista vacia")
+    void get_busquedaSinCoincidencias_listaVacia() throws Exception {
+        when(service.findByName("Nadie", "Nada")).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/trainer-workloads").param("firstName", "Nadie").param("lastName", "Nada")
+                        .with(tokens.asReader()))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?firstName=John", "?lastName=Doe", "?firstName=&lastName=Doe",
+            "?firstName=John&lastName="})
+    @DisplayName("GET de la busqueda sin nombre o sin apellido (o vacios) responde 400, y no llega al servicio")
+    void get_busquedaIncompleta_responde400(String query) throws Exception {
+        mockMvc.perform(get("/api/trainer-workloads" + query).with(tokens.asReader()))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"));
+
+        verify(service, never()).findByName(any(), any());
+    }
+
+    @Test
+    @DisplayName("GET de la busqueda con nombre o apellido en blanco (solo espacios) responde 400")
+    void get_busquedaEnBlanco_responde400() throws Exception {
+        mockMvc.perform(get("/api/trainer-workloads").param("firstName", "   ").param("lastName", "Doe")
+                        .with(tokens.asReader()))
+                .andExpect(status().isBadRequest());
+
+        verify(service, never()).findByName(any(), any());
+    }
+
+    @Test
+    @DisplayName("GET de la busqueda con un nombre de mas de 255 caracteres responde 400")
+    void get_busquedaConTextoDemasiadoLargo_responde400() throws Exception {
+        mockMvc.perform(get("/api/trainer-workloads").param("firstName", "J".repeat(256)).param("lastName", "Doe")
+                        .with(tokens.asReader()))
+                .andExpect(status().isBadRequest());
+
+        verify(service, never()).findByName(any(), any());
+    }
+
+    @Test
     @DisplayName("GET de un trainer sin avisos responde 404 con el detalle")
     void get_trainerDesconocido_responde404() throws Exception {
         when(service.getWorkload("Nadie.Existe")).thenThrow(new TrainerWorkloadNotFoundException("Nadie.Existe"));
@@ -127,7 +187,7 @@ class TrainerWorkloadControllerTest {
     @DisplayName("una base de datos que no responde (sin conexion, consulta vencida) responde 503 sin filtrar el mensaje")
     void get_baseNoDisponible_responde503() throws Exception {
         for (RuntimeException failure : List.of(
-                new org.springframework.dao.DataAccessResourceFailureException("jdbc:h2:mem:workload secreto"),
+                new org.springframework.dao.DataAccessResourceFailureException("mongodb://app:secreto@host:27017/db"),
                 new org.springframework.transaction.CannotCreateTransactionException("secreto"),
                 new org.springframework.dao.QueryTimeoutException("secreto"),
                 new org.springframework.dao.TransientDataAccessResourceException("secreto"))) {

@@ -71,6 +71,51 @@ class RequiredSettingsValidatorTest {
     }
 
     @Test
+    @DisplayName("sin MONGODB_URI corta el arranque nombrando la variable, nunca el valor de otras")
+    void sinUriDeMongo_nombraLaVariable() {
+        MockEnvironment environment = brokerEnvironment()
+                .withProperty("BROKER_URL", "tcp://broker.internal:61616")
+                .withProperty("BROKER_PASSWORD", "secreto-del-broker")
+                .withProperty("spring.data.mongodb.uri", "${MONGODB_URI}");
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> validate(environment));
+
+        assertTrue(error.getMessage().contains("MONGODB_URI"));
+        assertFalse(error.getMessage().contains("BROKER_URL"));
+        assertFalse(error.getMessage().contains("secreto-del-broker"));
+    }
+
+    @Test
+    @DisplayName("con MONGODB_URI definida no falla, y su valor (trae el password) nunca aparece en un mensaje")
+    void conUriDeMongo_noFallaYNoFiltraElValor() {
+        MockEnvironment defined = brokerEnvironment()
+                .withProperty("BROKER_URL", "tcp://broker.internal:61616")
+                .withProperty("BROKER_PASSWORD", "secreto-del-broker")
+                .withProperty("spring.data.mongodb.uri", "${MONGODB_URI}")
+                .withProperty("MONGODB_URI", "mongodb://app:password-de-la-base@mongo:27017/db");
+        assertDoesNotThrow(() -> validate(defined));
+
+        MockEnvironment missingBroker = brokerEnvironment()
+                .withProperty("spring.data.mongodb.uri", "${MONGODB_URI}")
+                .withProperty("MONGODB_URI", "mongodb://app:password-de-la-base@mongo:27017/db");
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> validate(missingBroker));
+        assertFalse(error.getMessage().contains("password-de-la-base"));
+    }
+
+    @Test
+    @DisplayName("con el consumo apagado igual se exige la URI de Mongo")
+    void conElConsumoApagado_seExigeLaUriDeMongo() {
+        MockEnvironment environment = brokerEnvironment()
+                .withProperty("gymcrm.workload.messaging.enabled", "false")
+                .withProperty("spring.data.mongodb.uri", "${MONGODB_URI}");
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> validate(environment));
+
+        assertTrue(error.getMessage().contains("MONGODB_URI"));
+        assertFalse(error.getMessage().contains("BROKER"));
+    }
+
+    @Test
     @DisplayName("con el consumo apagado no se piden las credenciales del broker")
     void conElConsumoApagado_noSePideElBroker() {
         MockEnvironment environment = brokerEnvironment().withProperty("gymcrm.workload.messaging.enabled", "false");

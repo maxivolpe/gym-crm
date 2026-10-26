@@ -2,6 +2,7 @@ package com.gymcrm.workload;
 
 import com.gymcrm.workload.security.ServiceJwtProperties;
 import com.gymcrm.workload.support.TestTokens;
+import com.gymcrm.workload.support.WithEmbeddedMongo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * API es de solo lectura: el equivalente para los avisos (que entran por la cola) esta en
  * WorkloadMessageFuzzTest, donde ningun mensaje hostil puede hacer fallar al consumidor sin ir a la DLQ.</p>
  */
+@WithEmbeddedMongo
 @SpringBootTest
 @AutoConfigureMockMvc
 class NoServerErrorsFuzzTest {

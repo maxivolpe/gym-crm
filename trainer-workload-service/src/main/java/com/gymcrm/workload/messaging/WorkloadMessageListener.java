@@ -1,6 +1,6 @@
 package com.gymcrm.workload.messaging;
 
-import com.gymcrm.workload.service.TrainerWorkloadService;
+import com.gymcrm.workload.service.TrainerTrainingSummaryService;
 import com.gymcrm.workload.web.logging.TransactionIdFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +17,7 @@ import org.springframework.messaging.handler.annotation.Payload;
  * <p><b>Que pasa con cada mensaje:</b></p>
  * <ul>
  *   <li><b>Valido</b>: se aplica a las horas del trainer, una sola vez aunque el broker lo reentregue (ver
- *       {@link TrainerWorkloadService#updateWorkload(com.gymcrm.workload.dto.WorkloadUpdateRequest, String)}).</li>
+ *       {@link TrainerTrainingSummaryService#updateWorkload(com.gymcrm.workload.dto.WorkloadUpdateRequest, String)}).</li>
  *   <li><b>Invalido</b> (JSON roto, sin tipo, informacion requerida ausente): reintentarlo no lo arregla, asi que va
  *       directo a la cola de mensajes muertos y se confirma el original. No se pierde ni traba la cola.</li>
  *   <li><b>Falla pasajera al aplicarlo</b> (p. ej. la base no responde): la excepcion sale, la sesion hace rollback y
@@ -31,10 +31,10 @@ public class WorkloadMessageListener {
 
     private static final Logger log = LoggerFactory.getLogger(WorkloadMessageListener.class);
 
-    private final TrainerWorkloadService service;
+    private final TrainerTrainingSummaryService service;
     private final DeadLetterPublisher deadLetters;
 
-    public WorkloadMessageListener(TrainerWorkloadService service, DeadLetterPublisher deadLetters) {
+    public WorkloadMessageListener(TrainerTrainingSummaryService service, DeadLetterPublisher deadLetters) {
         this.service = service;
         this.deadLetters = deadLetters;
     }
