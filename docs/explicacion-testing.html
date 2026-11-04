@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task_Testing — Cómo probé los servicios y la plataforma</title>
+<meta name="description" content="Qué es BDD y Cucumber, la diferencia entre pruebas unitarias, de componente y de integración, y cómo se aplicaron al Gym CRM: 493 escenarios en inglés de negocio, positivos, negativos y de borde, que se pueden correr por endpoint desde la línea de comandos.">
+<style>
+/* ===== Tokens (claro por defecto; oscuro por preferencia del sistema o por el botón) ===== */
+:root {
+  --bg: #f6f7fb; --surface: #ffffff; --surface-2: #eef1f7; --text: #1c2433; --muted: #5b6577; --border: #dde2ec;
+  --accent: #0f766e; --accent-soft: #d9f2ee; --accent-ink: #0b4f4a; --link: #0b5fb0;
+  --code-bg: #111a2e; --code-text: #e6edf7;
+  --c-concept-bg: #e8f1fe; --c-concept-bd: #7aa7e8; --c-concept-ink: #1b4a8a;
+  --c-ok-bg: #e6f6ea; --c-ok-bd: #6fbf86; --c-ok-ink: #17623a;
+  --c-warn-bg: #fff3dc; --c-warn-bd: #e5a93d; --c-warn-ink: #7a4b00;
+  --c-bad-bg: #fde8e6; --c-bad-bd: #e08277; --c-bad-ink: #8a2a1f;
+  --shadow: 0 1px 2px rgba(20,30,50,.06), 0 6px 20px rgba(20,30,50,.05);
+  --radius: 12px; --sidebar-w: 280px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+    --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+    --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+    --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+    --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+    --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1422; --surface: #161e31; --surface-2: #1d2740; --text: #e6ebf5; --muted: #a2adc2; --border: #2a3652;
+  --accent: #3cc7b6; --accent-soft: #123b3a; --accent-ink: #a8efe5; --link: #7cb8ff; --code-bg: #0a101e; --code-text: #dbe4f3;
+  --c-concept-bg: #14284a; --c-concept-bd: #3f6db5; --c-concept-ink: #b8d3ff;
+  --c-ok-bg: #123222; --c-ok-bd: #2f7a4c; --c-ok-ink: #b6ecc9;
+  --c-warn-bg: #3a2c0c; --c-warn-bd: #a9781c; --c-warn-ink: #ffe0a3;
+  --c-bad-bg: #3b1713; --c-bad-bd: #a8473c; --c-bad-ink: #ffc4bc;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+}
+
+/* ===== Base ===== */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 17px; line-height: 1.65; }
+a { color: var(--link); }
+h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 .5em; letter-spacing: -.01em; }
+h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); margin-top: 0; }
+h2 { font-size: clamp(1.45rem, 3.6vw, 1.85rem); padding-top: .4em; }
+h3 { font-size: 1.2rem; }
+h4 { font-size: 1.02rem; color: var(--accent-ink); margin: 1.1em 0 .3em; text-transform: uppercase; letter-spacing: .04em; }
+p { margin: .7em 0; }
+ul, ol { padding-left: 1.3em; }
+li { margin: .3em 0; }
+code { font-family: var(--mono); font-size: .88em; background: var(--surface-2); border: 1px solid var(--border); padding: .08em .35em; border-radius: 6px; word-break: break-word; }
+.muted { color: var(--muted); }
+.small { font-size: .9rem; }
+section { margin-bottom: 3.2rem; }
+
+/* ===== Layout ===== */
+.progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--accent); z-index: 60; }
+.topbar { position: fixed; inset: 0 0 auto 0; height: 56px; display: none; align-items: center; gap: 12px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 40; }
+.topbar-title { font-weight: 650; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 10px; width: 40px; height: 40px; font-size: 1.1rem; cursor: pointer; line-height: 1; }
+.icon-btn:hover { background: var(--surface-2); }
+.toc { position: fixed; top: 0; left: 0; bottom: 0; width: var(--sidebar-w); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); padding: 22px 16px 28px; z-index: 50; }
+.brand { font-weight: 800; font-size: 1.1rem; display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.brand-badge { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 1rem; }
+.toc .sub { color: var(--muted); font-size: .85rem; margin: 0 0 14px; }
+.toc ol { list-style: none; padding: 0; margin: 0; }
+.toc li { margin: 2px 0; }
+.toc a { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 9px; color: var(--text); text-decoration: none; font-size: .94rem; line-height: 1.3; }
+.toc a:hover { background: var(--surface-2); }
+.toc a.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 650; }
+.toc .n { font-family: var(--mono); font-size: .78rem; color: var(--muted); min-width: 1.7em; }
+.toc a.active .n { color: var(--accent-ink); }
+.toc .tools { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 7px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+.scrim { display: none; position: fixed; inset: 0; background: rgba(8,12,24,.55); z-index: 45; }
+main { margin-left: var(--sidebar-w); padding: 40px 28px 90px; }
+.wrap { max-width: 880px; margin: 0 auto; }
+@media (max-width: 980px) {
+  .topbar { display: flex; }
+  .toc { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow); }
+  body.nav-open .toc { transform: none; }
+  body.nav-open .scrim { display: block; }
+  main { margin-left: 0; padding: 76px 16px 70px; }
+  body { font-size: 16.5px; }
+}
+
+/* ===== Componentes ===== */
+.hero { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 28px 26px; box-shadow: var(--shadow); }
+.kicker { color: var(--accent-ink); background: var(--accent-soft); display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 650; letter-spacing: .03em; margin-bottom: 12px; }
+.lead { font-size: 1.1rem; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 20px; }
+.stat { background: var(--surface-2); border-radius: 12px; padding: 14px 14px 12px; }
+.stat b { display: block; font-size: 1.7rem; line-height: 1.1; color: var(--accent-ink); }
+.stat span { font-size: .85rem; color: var(--muted); }
+.callout { border: 1px solid; border-left-width: 5px; border-radius: 10px; padding: 12px 16px; margin: 1.1em 0; }
+.callout > :first-child { margin-top: 0; } .callout > :last-child { margin-bottom: 0; }
+.callout .ttl { font-weight: 700; display: block; margin-bottom: 2px; }
+.callout.concept { background: var(--c-concept-bg); border-color: var(--c-concept-bd); color: var(--c-concept-ink); }
+.callout.ok { background: var(--c-ok-bg); border-color: var(--c-ok-bd); color: var(--c-ok-ink); }
+.callout.warn { background: var(--c-warn-bg); border-color: var(--c-warn-bd); color: var(--c-warn-ink); }
+.callout.bad { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+.callout code { color: inherit; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); margin: 1em 0; }
+.card h3, .card h4 { margin-top: 0; }
+.tablewrap { overflow-x: auto; margin: 1em 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: .94rem; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 650; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td code { white-space: nowrap; }
+.pill { display: inline-block; font-family: var(--mono); font-size: .8rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid; }
+.pill.g { color: var(--c-ok-ink); background: var(--c-ok-bg); border-color: var(--c-ok-bd); }
+.pill.y { color: var(--c-warn-ink); background: var(--c-warn-bg); border-color: var(--c-warn-bd); }
+.pill.r { color: var(--c-bad-ink); background: var(--c-bad-bg); border-color: var(--c-bad-bd); }
+.pill.b { color: var(--c-concept-ink); background: var(--c-concept-bg); border-color: var(--c-concept-bd); }
+.code { position: relative; margin: 1em 0; }
+.code pre { margin: 0; background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: .85rem; line-height: 1.55; }
+.code .copy { position: absolute; top: 8px; right: 8px; background: rgba(255,255,255,.1); color: #cfd8e8; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; font-size: .75rem; padding: 3px 9px; cursor: pointer; }
+.code .copy:hover { background: rgba(255,255,255,.2); }
+.c { color: #7d8aa3; }
+
+/* Etapas */
+.stage { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px 14px; margin: 18px 0; box-shadow: var(--shadow); }
+.stage-head { display: flex; align-items: center; gap: 14px; }
+.stage-head h3 { margin: 0; }
+.num { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; }
+.result { margin: 12px 0 4px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-ink); border-radius: 8px; font-size: .92rem; }
+
+/* Barras */
+.bar { display: flex; height: 38px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); margin: 1em 0 .4em; font-size: .8rem; font-weight: 650; color: #fff; }
+.bar div { display: grid; place-items: center; padding: 0 4px; text-align: center; line-height: 1.1; }
+.cov { display: grid; grid-template-columns: 190px 1fr 70px; gap: 10px; align-items: center; margin: 8px 0; font-size: .92rem; }
+.cov .track { height: 14px; background: var(--surface-2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+.cov .fill { height: 100%; background: var(--accent); }
+@media (max-width: 560px) { .cov { grid-template-columns: 1fr 70px; } .cov .track { grid-column: 1 / -1; order: 3; } }
+
+/* Pasos de flujo */
+.flow { list-style: none; counter-reset: s; padding: 0; margin: .8em 0; }
+.flow li { counter-increment: s; position: relative; padding: 8px 12px 8px 46px; margin: 6px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.flow li::before { content: counter(s); position: absolute; left: 10px; top: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: .85rem; display: grid; place-items: center; }
+.flow.fail li::before { background: #c0392b; }
+.flow li.sub { background: var(--c-bad-bg); border-color: var(--c-bad-bd); color: var(--c-bad-ink); }
+
+/* SVG */
+svg { max-width: 100%; height: auto; display: block; }
+svg text { font-family: var(--font); }
+.fig { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 1em 0; }
+.fig figcaption { color: var(--muted); font-size: .88rem; margin-top: 8px; }
+.fig { overflow-x: auto; }
+@media (max-width: 700px) { .fig svg { max-width: none; min-width: 640px; } }
+.box { fill: var(--surface-2); stroke: var(--border); stroke-width: 1.5; }
+.box.hl { stroke: var(--accent); stroke-width: 2.5; fill: var(--accent-soft); }
+.box.db { fill: var(--surface); stroke-dasharray: 5 4; }
+.t { fill: var(--text); font-size: 15px; font-weight: 700; }
+.t2 { fill: var(--muted); font-size: 12.5px; }
+.t3 { fill: var(--text); font-size: 12px; }
+.ln { stroke: var(--muted); stroke-width: 2; fill: none; }
+.ln.dash { stroke-dasharray: 6 5; }
+.ln.main { stroke: var(--accent); stroke-width: 3.5; }
+.ah { fill: var(--muted); } .ahm { fill: var(--accent); }
+.st-ok { fill: var(--c-ok-bg); stroke: var(--c-ok-bd); stroke-width: 2; }
+.st-bad { fill: var(--c-bad-bg); stroke: var(--c-bad-bd); stroke-width: 2; }
+.st-mid { fill: var(--c-warn-bg); stroke: var(--c-warn-bd); stroke-width: 2; }
+
+details { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; margin: 10px 0; }
+details summary { cursor: pointer; font-weight: 650; }
+details[open] summary { margin-bottom: 6px; }
+.q { color: var(--accent-ink); font-weight: 800; margin-right: 6px; }
+footer { color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="topbar">
+  <button class="icon-btn" id="menuBtn" aria-label="Abrir el índice">☰</button>
+  <div class="topbar-title">Task_Testing — qué es y qué hice</div>
+  <button class="icon-btn" id="themeBtnTop" aria-label="Cambiar entre tema claro y oscuro">◐</button>
+</header>
+<div class="scrim" id="scrim"></div>
+
+<nav class="toc" id="toc" aria-label="Índice">
+  <div class="brand"><span class="brand-badge">✓</span> Testing</div>
+  <p class="sub">Escenarios en lenguaje de negocio, de un servicio a la plataforma entera</p>
+  <ol>
+    <li><a href="#resumen"><span class="n">01</span>Resumen</a></li>
+    <li><a href="#consigna"><span class="n">02</span>Qué pedía la tarea</a></li>
+    <li><a href="#conceptos"><span class="n">03</span>Los conceptos</a></li>
+    <li><a href="#niveles"><span class="n">04</span>Los tres niveles acá</a></li>
+    <li><a href="#bdd"><span class="n">05</span>Cómo están escritos los escenarios</a></li>
+    <li><a href="#gym"><span class="n">06</span>Componente: gym-crm</a></li>
+    <li><a href="#workload"><span class="n">07</span>Componente: servicio de horas</a></li>
+    <li><a href="#integracion"><span class="n">08</span>Integración: la plataforma real</a></li>
+    <li><a href="#soporte"><span class="n">09</span>test-support y el código limpio</a></li>
+    <li><a href="#elegir"><span class="n">10</span>Elegir qué correr</a></li>
+    <li><a href="#nfr"><span class="n">11</span>Requisitos no funcionales</a></li>
+    <li><a href="#etapas"><span class="n">12</span>Las 5 etapas y la auditoría</a></li>
+    <li><a href="#verificacion"><span class="n">13</span>Cómo lo verifiqué</a></li>
+    <li><a href="#hallazgos"><span class="n">14</span>Lo que encontré probando</a></li>
+    <li><a href="#rubrica"><span class="n">15</span>Rúbrica y evidencia</a></li>
+    <li><a href="#ejecutar"><span class="n">16</span>Cómo ejecutarlo</a></li>
+    <li><a href="#decisiones"><span class="n">17</span>Decisiones y límites</a></li>
+    <li><a href="#repaso"><span class="n">18</span>Preguntas de repaso</a></li>
+  </ol>
+  <div class="tools"><button class="btn" id="themeBtn">Cambiar tema</button></div>
+</nav>
+
+<main><div class="wrap">
+
+<!-- ========================= 01 RESUMEN ========================= -->
+<section id="resumen">
+  <div class="hero">
+    <span class="kicker">TASK_TESTING · GYM CRM</span>
+    <h1>Testing: probar cada servicio y la plataforma, con escenarios que se leen como el negocio</h1>
+    <p class="lead">Hasta ahora las pruebas eran de Java: una clase, un método, un <code>assert</code>. Esta tarea agrega pruebas que cuentan <strong>casos de negocio</strong>
+    en inglés casi natural («dado un trainee registrado, cuando agenda un training, entonces el servicio de horas suma esos minutos») y las ejecuta
+    contra los servicios <strong>de verdad</strong>. Hay dos juegos: <strong>de componente</strong> (un servicio entero, con sus vecinos reemplazados) y
+    <strong>de integración</strong> (los servicios juntos, como procesos reales). Primero explico los conceptos (secciones 02 a 05); después, cómo quedó cada
+    juego y cómo se elige qué correr (06 a 10); al final, cómo lo verifiqué y qué encontré (11 a 17).</p>
+    <div class="stats">
+      <div class="stat"><b>493</b><span>escenarios Cucumber: 254 de componente de gym-crm, 165 del servicio de horas y 74 de integración</span></div>
+      <div class="stat"><b>267 / 419</b><span>de los escenarios de componente son <em>negativos</em>: lo que debe fallar con un error claro</span></div>
+      <div class="stat"><b>98,9 % · 99,3 %</b><span>cobertura de líneas de gym-crm y del servicio de horas (mínimo exigido: 80 %)</span></div>
+      <div class="stat"><b>1 línea</b><span>para correr solo un endpoint: <code>scripts/cucumber.sh gym-crm "@login"</code></span></div>
+      <div class="stat"><b>2 + 9</b><span>defectos reales de producción, más hallazgos de la infraestructura de pruebas y de la documentación; todos resueltos</span></div>
+    </div>
+  </div>
+  <div class="callout concept">
+    <span class="ttl">La idea en una frase</span>
+    Un test unitario pregunta «¿esta clase hace bien su parte?». Un test de componente pregunta «¿este <strong>servicio</strong> hace lo que promete, visto desde afuera?».
+    Uno de integración pregunta «¿los servicios <strong>juntos</strong> hacen lo que el negocio espera?». Los tres hacen falta porque fallan por motivos distintos.
+  </div>
+  <div class="callout ok">
+    <span class="ttl">Cómo está organizado esto</span>
+    <strong>Parte A — los conceptos</strong> (02 a 05): qué pedía la tarea, BDD, Cucumber y los tres niveles.
+    <strong>Parte B — el proyecto</strong> (06 a 17): los dos servicios, la plataforma, el código común, cómo elegir qué correr, los requisitos no funcionales, las etapas, la verificación y los hallazgos.
+    <strong>Repaso</strong> (18): preguntas con su respuesta.
+  </div>
+</section>
+
+<!-- ========================= 02 CONSIGNA ========================= -->
+<section id="consigna">
+  <h2>Qué pedía la tarea</h2>
+  <p>Una hoja (<code>Task_Testing.pdf</code>) con dos puntos y dos notas:</p>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Lo que pedía</th><th>Cómo lo cubrí</th></tr>
+    <tr><td>1</td><td><strong>Cubrir los dos microservicios con tests de componente, con Cucumber</strong></td><td>Un juego por servicio: <code>CucumberComponentTest</code> en <code>gym-crm</code> (254 escenarios) y en <code>trainer-workload-service</code> (165). Secciones 06 y 07.</td></tr>
+    <tr><td>2</td><td><strong>Cubrir la integración entre los microservicios con tests de integración, con Cucumber</strong></td><td>El módulo <code>integration-tests</code>: levanta los jars reales y prueba el camino completo (74 escenarios). Sección 08.</td></tr>
+    <tr><td>Nota 1</td><td>Prestar atención a los escenarios <strong>positivos y negativos</strong></td><td>Cada escenario lleva <code>@positive</code>, <code>@negative</code> o <code>@edge</code>; 267 de los 419 de componente son negativos.</td></tr>
+    <tr><td>Nota 2</td><td>Seguir el enfoque <strong>BDD</strong></td><td>Escenarios <code>Given / When / Then</code> en inglés, en archivos <code>.feature</code> aparte del código. Sección 05.</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <span class="ttl">Las condiciones de evaluación también cuentan</span>
+    Además de lo funcional, se evalúa código limpio (SOLID, KISS, DRY), logging con niveles y sin datos sensibles, tests con al menos 80 % de cobertura y FIRST,
+    y lo específico de esta tarea: casos positivos, negativos y de borde con manejo de excepciones, requisitos no funcionales (login, permisos),
+    y <strong>poder correr los tests desde la línea de comandos eligiendo un conjunto</strong> (un endpoint o todos). Cada una tiene su sección.
+  </div>
+</section>
+
+<!-- ========================= 03 CONCEPTOS ========================= -->
+<section id="conceptos">
+  <h2>Los conceptos</h2>
+
+  <h3>BDD: describir el comportamiento antes que el código</h3>
+  <p><strong>BDD</strong> (<em>Behaviour-Driven Development</em>) es escribir las pruebas como <strong>comportamientos</strong> que entiende cualquiera, no solo quien programa.
+  Cada caso se cuenta en tres tiempos: <code>Given</code> (la situación de partida), <code>When</code> (lo que alguien hace) y <code>Then</code> (lo que debe pasar).
+  El texto es la especificación <em>y</em> la prueba: si el sistema cambia y el texto deja de cumplirse, el test falla.</p>
+
+  <h3>Cucumber: el que ejecuta esos textos</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Concepto</th><th>Qué es</th><th>Dónde está en el proyecto</th></tr>
+    <tr><td><strong>Feature</strong></td><td>Un archivo <code>.feature</code>: un tema (el login, los trainings) con sus escenarios</td><td><code>src/test/resources/features/*.feature</code></td></tr>
+    <tr><td><strong>Scenario</strong></td><td>Un caso concreto, de principio a fin</td><td>Cada «Scenario:» de los archivos</td></tr>
+    <tr><td><strong>Step</strong></td><td>Una línea del escenario (<code>Given</code>, <code>When</code>, <code>Then</code>, <code>And</code>)</td><td>Cada línea; el texto es lo que se enlaza con el código</td></tr>
+    <tr><td><strong>Step definition / glue</strong></td><td>El método Java que ejecuta un paso, enlazado por una expresión (<code>@When("{string} logs in with the generated password")</code>)</td><td><code>steps/</code> de cada módulo y <code>test-support</code></td></tr>
+    <tr><td><strong>Background</strong></td><td>Pasos que se repiten antes de <em>cada</em> escenario del archivo</td><td>«Given a trainee "Ana Lopez" is registered»</td></tr>
+    <tr><td><strong>Scenario Outline</strong></td><td>Un escenario con una tabla de ejemplos: se ejecuta una vez por fila</td><td>Datos inválidos (cuerpos vacíos, nombres largos, fechas imposibles)</td></tr>
+    <tr><td><strong>Tag</strong></td><td>Una etiqueta (<code>@login</code>, <code>@negative</code>) para elegir qué escenarios correr</td><td>Sección 10</td></tr>
+    <tr><td><strong>Hook</strong></td><td>Código que corre antes (<code>@Before</code>) o después (<code>@After</code>) de cada escenario</td><td>Captura del log; devolver la plataforma a su estado normal</td></tr>
+    <tr><td><strong>World</strong></td><td>El objeto que guarda lo que un escenario necesita recordar entre sus pasos; uno nuevo por escenario</td><td><code>ScenarioWorld</code> / <code>IntegrationWorld</code></td></tr>
+  </table></div>
+
+  <h3>Cómo se enganchan Cucumber y JUnit</h3>
+  <p>Maven corre JUnit; JUnit corre Cucumber como un «motor» más. Una clase vacía con tres anotaciones (<code>@Suite</code>, <code>@IncludeEngines("cucumber")</code> y
+  <code>@SelectClasspathResource("features")</code>) le dice a JUnit «ejecutá todo lo que haya en la carpeta <code>features</code> con el motor de Cucumber».
+  Un parámetro, <code>glue</code>, dice en qué paquetes buscar los métodos de los pasos. Así los escenarios entran al ciclo normal de Maven (informes, fallos, cobertura) sin herramientas aparte.</p>
+
+  <h3>Un servicio real o uno reemplazado</h3>
+  <p>Probar un servicio «como caja negra» no significa probarlo sin sus vecinos, sino decidir <strong>qué es real y qué es de prueba</strong>. Un <em>mock</em> responde lo que le programaron.
+  Un <strong>servidor real dentro de la JVM del test</strong> (un broker ActiveMQ, un servidor que habla el protocolo de MongoDB) se comporta como el de verdad: acepta o rechaza credenciales, se cae, vuelve, retiene mensajes.
+  Esa diferencia es la que permite probar «¿qué pasa si el broker se cae?» sin simularlo con <code>when(...).thenThrow(...)</code>.</p>
+</section>
+
+<!-- ========================= 04 NIVELES ========================= -->
+<section id="niveles">
+  <h2>Los tres niveles acá</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Nivel</th><th>Qué prueba</th><th>Qué es real</th><th>Qué se reemplaza</th><th>Dónde</th></tr>
+    <tr><td><strong>Unitario / slice</strong></td><td>Una clase o una capa</td><td>Esa clase</td><td>Todo lo demás (Mockito, <code>@WebMvcTest</code>)</td><td><code>src/test/java</code> de cada servicio</td></tr>
+    <tr><td><strong>De componente</strong> (Cucumber)</td><td>Un servicio entero, por HTTP y por la cola</td><td>El servicio (Tomcat, Spring Security, JPA o Mongo, JMS) en un puerto real</td><td>Sus vecinos: un broker ActiveMQ y un MongoDB <em>reales pero dentro de la JVM del test</em></td><td><code>gym-crm</code> y <code>trainer-workload-service</code></td></tr>
+    <tr><td><strong>De integración</strong> (Cucumber)</td><td>Los servicios juntos: gym-crm → cola → servicio de horas → MongoDB</td><td>Los <strong>jars</strong> de <code>message-broker</code>, <code>trainer-workload-service</code> y <code>gym-crm</code>, cada uno como proceso aparte</td><td>Solo MongoDB, que vive en la JVM del test</td><td>módulo <code>integration-tests</code></td></tr>
+  </table></div>
+  <figure class="fig">
+    <svg viewBox="0 0 900 330" role="img" aria-labelledby="n-t n-d">
+      <title id="n-t">Qué es real en cada nivel de prueba</title>
+      <desc id="n-d">En el test de componente de gym-crm, la aplicación real habla con un broker de prueba dentro de la JVM del test. En el de integración, los jars reales de gym-crm, el broker y el servicio de horas corren como procesos y solo MongoDB está en la JVM del test.</desc>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <text class="t" x="14" y="26">Componente (gym-crm)</text>
+      <rect class="box" x="14" y="40" width="130" height="60" rx="10"/>
+      <text class="t" x="79" y="66" text-anchor="middle">Escenarios</text>
+      <text class="t3" x="79" y="86" text-anchor="middle">Cucumber</text>
+      <rect class="box hl" x="210" y="40" width="190" height="60" rx="10"/>
+      <text class="t" x="305" y="66" text-anchor="middle">gym-crm REAL</text>
+      <text class="t3" x="305" y="86" text-anchor="middle">@SpringBootTest, puerto aleatorio</text>
+      <rect class="box db" x="470" y="40" width="190" height="60" rx="10"/>
+      <text class="t" x="565" y="66" text-anchor="middle">Broker de prueba</text>
+      <text class="t3" x="565" y="86" text-anchor="middle">ActiveMQ en la JVM del test</text>
+      <path class="ln main" d="M144 70 H208" marker-end="url(#ah)"/>
+      <path class="ln main" d="M400 70 H468" marker-end="url(#ah)"/>
+      <text class="t3" x="176" y="60" text-anchor="middle">HTTP</text>
+      <text class="t3" x="434" y="60" text-anchor="middle">cola</text>
+
+      <text class="t" x="14" y="150">Integración (la plataforma)</text>
+      <rect class="box" x="14" y="164" width="130" height="130" rx="10"/>
+      <text class="t" x="79" y="224" text-anchor="middle">Escenarios</text>
+      <text class="t3" x="79" y="244" text-anchor="middle">Cucumber</text>
+      <rect class="box hl" x="210" y="164" width="150" height="56" rx="10"/>
+      <text class="t" x="285" y="188" text-anchor="middle">gym-crm</text>
+      <text class="t3" x="285" y="206" text-anchor="middle">jar, proceso aparte</text>
+      <rect class="box hl" x="210" y="238" width="150" height="56" rx="10"/>
+      <text class="t" x="285" y="262" text-anchor="middle">message-broker</text>
+      <text class="t3" x="285" y="280" text-anchor="middle">jar, proceso aparte</text>
+      <rect class="box hl" x="430" y="200" width="170" height="56" rx="10"/>
+      <text class="t" x="515" y="224" text-anchor="middle">servicio de horas</text>
+      <text class="t3" x="515" y="242" text-anchor="middle">jar, proceso aparte</text>
+      <rect class="box db" x="670" y="200" width="160" height="56" rx="10"/>
+      <text class="t" x="750" y="224" text-anchor="middle">MongoDB</text>
+      <text class="t3" x="750" y="242" text-anchor="middle">en la JVM del test</text>
+      <path class="ln main" d="M144 190 H208" marker-end="url(#ah)"/>
+      <path class="ln main" d="M360 192 L428 216" marker-end="url(#ah)"/>
+      <path class="ln main" d="M360 266 L428 244" marker-end="url(#ah)"/>
+      <path class="ln main" d="M600 228 H668" marker-end="url(#ah)"/>
+    </svg>
+    <figcaption>En componente se prueba UN servicio y sus vecinos son de prueba; en integración todo lo que se desplegaría corre de verdad. Las cajas resaltadas son código real del proyecto.</figcaption>
+  </figure>
+  <div class="callout concept">
+    <span class="ttl">Por qué los de integración corren en <code>verify</code> y no en <code>test</code></span>
+    Necesitan los <strong>jars empaquetados</strong>, y un jar solo existe después de la fase <code>package</code>. Por eso los corre <em>Failsafe</em> (el plugin de Maven para integración) en <code>verify</code>.
+    Con <code>mvn test</code> no hacen nada, y el ciclo rápido de desarrollo no depende de ellos.
+  </div>
+</section>
+
+<!-- ========================= 05 BDD ========================= -->
+<section id="bdd">
+  <h2>Cómo están escritos los escenarios</h2>
+  <p>Un escenario real de <code>login.feature</code>. Se lee sin saber Java:</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c"># gym-crm/src/test/resources/features/login.feature</span>
+@login
+Feature: Login
+  Background:
+    Given a trainee "Ana Lopez" is registered
+
+  @negative @security
+  Scenario: The error does not reveal whether the username exists
+    When "Ana Lopez" logs in with the password "wrong-password"
+    And the error detail is noted
+    And someone logs in as "nobody.here" with the password "wrong-password"
+    Then the response is a problem with status 401
+    And the error detail is the same as the one noted</pre></div>
+  <ul>
+    <li><strong>El lenguaje es el del negocio</strong>: «registrar», «iniciar sesión», «agendar un training». No aparecen URLs, JSON ni nombres de clases salvo cuando el escenario trata justamente de eso.</li>
+    <li><strong>Un escenario, una idea.</strong> Este verifica que el error de un usuario que existe y el de uno que no existe sean <em>iguales</em> (para no revelar quién está registrado).</li>
+    <li><strong>Positivo, negativo y borde.</strong> Positivo: el camino feliz. Negativo: lo que tiene que fallar con un error claro (401, 403, 404, 409, 400, 503). Borde: los límites (1 minuto, 1440 minutos, un nombre de exactamente el largo máximo, el fin de año).</li>
+    <li><strong>Los pasos se reutilizan.</strong> Los 254 escenarios de gym-crm usan unas pocas decenas de pasos distintos; agregar un caso suele ser solo escribir texto.</li>
+  </ul>
+  <div class="callout ok">
+    <span class="ttl">Sin nombres repetidos entre escenarios</span>
+    El feature habla de «Ana Lopez», pero la base la comparten todos los escenarios de la corrida. Para que no se pisen, el mundo del escenario le agrega al apellido seis letras al azar
+    (<code>Lopezkqzvta</code>) y los pasos hacen la traducción. Cada escenario es independiente de los demás y del orden: es la <strong>I</strong> de FIRST.
+  </div>
+</section>
+
+<!-- ========================= 06 COMPONENTE GYM ========================= -->
+<section id="gym">
+  <h2>Componente: gym-crm</h2>
+  <p>El test levanta <strong>la aplicación real</strong> (<code>@SpringBootTest</code> en un puerto aleatorio, con su base H2 propia) y le habla por <strong>HTTP de verdad</strong> con el cliente del JDK, sin <code>MockMvc</code>.
+  Su único vecino, el servicio de horas, se reemplaza por un <strong>broker ActiveMQ dentro de la JVM del test</strong>: el test lee lo que gym-crm publica en la cola, como haría el servicio de horas.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 900 190" role="img" aria-labelledby="g-t g-d">
+      <title id="g-t">Cómo se prueba gym-crm como componente</title>
+      <desc id="g-d">Los escenarios de Cucumber llaman por HTTP a gym-crm, que corre real con H2. gym-crm publica en un broker de prueba y el test lee la cola. Un reloj controlable permite probar el bloqueo de cinco minutos sin esperar.</desc>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+      </defs>
+      <rect class="box" x="14" y="50" width="150" height="76" rx="12"/>
+      <text class="t" x="89" y="82" text-anchor="middle">Escenarios</text>
+      <text class="t3" x="89" y="102" text-anchor="middle">254 · Cucumber</text>
+      <rect class="box hl" x="250" y="30" width="230" height="116" rx="12"/>
+      <text class="t" x="365" y="64" text-anchor="middle">gym-crm REAL</text>
+      <text class="t2" x="365" y="88" text-anchor="middle">Tomcat + Spring Security</text>
+      <text class="t2" x="365" y="108" text-anchor="middle">JPA sobre H2 (propia)</text>
+      <text class="t3" x="365" y="130" text-anchor="middle">reloj que el test mueve a mano</text>
+      <rect class="box db" x="570" y="50" width="200" height="76" rx="12"/>
+      <text class="t" x="670" y="82" text-anchor="middle">Broker de prueba</text>
+      <text class="t3" x="670" y="102" text-anchor="middle">el test lee la cola</text>
+      <path class="ln main" d="M164 88 H248" marker-end="url(#ah)"/>
+      <path class="ln main" d="M480 88 H568" marker-end="url(#ah)"/>
+      <text class="t3" x="206" y="78" text-anchor="middle">HTTP</text>
+      <text class="t3" x="524" y="78" text-anchor="middle">JMS</text>
+    </svg>
+    <figcaption>Todo es real salvo el vecino. El reloj es lo único «de mentira» a propósito: así «el bloqueo dura 5 minutos» se prueba en milisegundos.</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <tr><th>Archivo</th><th>Casos</th><th>Qué cubre</th></tr>
+    <tr><td><code>registration</code></td><td>16</td><td>Alta de trainee y trainer: credenciales generadas que sirven de verdad, homónimos con número de serie, nombres de largo máximo, datos faltantes o mal formados</td></tr>
+    <tr><td><code>login</code></td><td>11</td><td>Token Bearer; error idéntico para usuario inexistente y clave incorrecta; <strong>tres intentos fallidos bloquean cinco minutos</strong> (y el bloqueo de uno no afecta a otro)</td></tr>
+    <tr><td><code>logout</code>, <code>password</code></td><td>6 + 6</td><td>El token revocado deja de servir; solo esa sesión se cierra; adivinar la clave actual al cambiarla también cuenta como intento fallido</td></tr>
+    <tr><td><code>activation</code></td><td>7</td><td>Activar y desactivar; los conflictos (ya activo, ya inactivo)</td></tr>
+    <tr><td><code>trainee_profile</code>, <code>trainer_profile</code></td><td>7 + 5</td><td>Ver, actualizar, borrar; la especialización no se cambia; borrar dos veces da 404</td></tr>
+    <tr><td><code>trainings</code></td><td>21</td><td>Agendar (límites de duración), quién puede hacerlo, listar con filtros y orden, catálogo de tipos, trainers no asignados, reemplazar la lista de trainers</td></tr>
+    <tr><td><code>permissions</code></td><td>7</td><td>Nadie lee, cambia ni borra el perfil de otro; un usuario inexistente se responde <em>igual</em> que uno ajeno (no se revela quién existe)</td></tr>
+    <tr><td><code>security</code></td><td>19</td><td>Sin token → 401; token de otra clave, <code>alg=none</code>, adulterado, vencido; Basic no sirve; hash BCrypt con sal; sin caché ni cookies; CORS</td></tr>
+    <tr><td><code>messaging</code></td><td>11</td><td>Lo que gym-crm publica en la cola (contenido, orden, id de transacción); broker caído → no se crea el training; broker lento; recuperación sola</td></tr>
+    <tr><td><code>observability</code></td><td>12</td><td>Id de transacción en toda respuesta, logs con nivel y sin passwords ni tokens, health y métricas públicas, el resto del actuator protegido</td></tr>
+  </table></div>
+  <p class="small muted">Los «casos» son las definiciones del archivo; un <em>Scenario Outline</em> con una tabla de ejemplos se ejecuta una vez por fila, y por eso el total ejecutado es 254.</p>
+</section>
+
+<!-- ========================= 07 COMPONENTE WORKLOAD ========================= -->
+<section id="workload">
+  <h2>Componente: servicio de horas</h2>
+  <p>Este servicio tiene <strong>dos puertas</strong>: una API HTTP de consulta (solo lectura, protegida con un JWT de servicio) y la <strong>cola</strong> por donde gym-crm le avisa de cada training.
+  El test hace de los dos clientes: consulta por HTTP y, haciendo de gym-crm, <strong>publica avisos</strong> (válidos, rotos o con un campo de menos). Sus dos dependencias, el broker y MongoDB, son
+  servidores reales dentro de la JVM del test que se pueden apagar y volver a encender en el mismo puerto.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Archivo</th><th>Casos</th><th>Qué cubre</th></tr>
+    <tr><td><code>workload_updates</code></td><td>15</td><td>El primer aviso crea el resumen; los minutos se suman; meses y años separados; fin de mes, año bisiesto, límites de duración; cancelar resta y nunca deja negativo; <strong>orden</strong> y <strong>concurrencia</strong> (muchos avisos en paralelo suman exacto)</td></tr>
+    <tr><td><code>queries</code></td><td>15</td><td>Resumen completo, un mes, búsqueda por nombre exacto; meses fuera de calendario, años enormes (400, nunca 500); la API solo lee: cualquier otro verbo se rechaza</td></tr>
+    <tr><td><code>dead_letters</code></td><td>11</td><td>Un aviso inválido va a la cola de mensajes muertos <strong>con el motivo</strong> y su contenido original, el motivo nombra el campo pero <strong>no repite el valor</strong>, un mensaje roto no bloquea a los siguientes</td></tr>
+    <tr><td><code>security</code></td><td>12</td><td>Sin token → 401; cada defecto del token recibe <em>la misma</em> respuesta; scope insuficiente → 403; errores sin datos internos; inyección de operadores de MongoDB tratada como texto</td></tr>
+    <tr><td><code>resilience</code></td><td>7</td><td><strong>Base caída → 503 con <code>Retry-After</code></strong>; se recupera sola; un aviso que llega con la base caída se reintenta y se aplica una vez; si la base no vuelve, va a la DLQ y no se pierde; con el broker caído las consultas siguen</td></tr>
+    <tr><td><code>observability</code></td><td>12</td><td>Id de transacción (el que manda el cliente se adopta, el que no tiene forma de id se reemplaza), niveles de log, ningún token en el log, health público que solo dice UP</td></tr>
+  </table></div>
+  <div class="callout concept">
+    <span class="ttl">Cómo sabe el test que un aviso «ya se procesó»</span>
+    El consumo es <strong>asincrónico</strong>: publicar no es lo mismo que aplicar. Los pasos que publican esperan a que la <strong>cola quede vacía</strong>: un mensaje sigue en la cola (aunque ya lo tenga un consumidor)
+    hasta que se confirma, y se confirma recién cuando el servicio terminó de guardarlo en la base. Así el paso siguiente ve el resultado final, <strong>sin pausas fijas</strong> (<code>Thread.sleep</code>) que serían lentas y frágiles.
+  </div>
+</section>
+
+<!-- ========================= 08 INTEGRACION ========================= -->
+<section id="integracion">
+  <h2>Integración: la plataforma real</h2>
+  <p>Acá nada se reemplaza salvo MongoDB. El módulo <code>integration-tests</code> arranca <strong>tres procesos</strong> con <code>java -jar</code> (el broker, el servicio de horas y gym-crm), con sus variables de entorno
+  y su salida en un archivo de log. Es el mismo jar que se desplegaría. Arranca una vez (unos 12 segundos) y los escenarios comparten la plataforma.</p>
+  <ul>
+    <li><strong>Los escenarios cuentan el viaje completo</strong>: «Ana agenda un training de 45 minutos con Lucía» → gym-crm responde 200 → el aviso viaja por la cola → <em>el servicio de horas informa 45 minutos para Lucía en marzo de 2026</em>.</li>
+    <li><strong>Se puede apagar de verdad cada pieza</strong>: un servicio, el broker o la base se detienen y vuelven. El gancho <code>@After</code> devuelve la plataforma a su estado normal al terminar <em>cada</em> escenario, pase lo que pase, para que el siguiente no herede un servicio caído.</li>
+    <li><strong>Los logs de los tres procesos se leen</strong> para comprobar que el id de transacción aparece en los dos servicios y que ningún secreto terminó escrito en ellos.</li>
+  </ul>
+  <div class="tablewrap"><table>
+    <tr><th>Archivo</th><th>Casos</th><th>Qué prueba</th></tr>
+    <tr><td><code>training_flow</code> <span class="pill b">@smoke</span></td><td>10</td><td>Agendar y ver las horas del otro lado: se suman, meses separados, el trainer también puede agendar, ráfagas</td></tr>
+    <tr><td><code>training_deletion</code></td><td>7</td><td>Borrar un trainee descuenta sus horas (un DELETE por cada training); el segundo borrado da 404</td></tr>
+    <tr><td><code>negative_flows</code></td><td>6</td><td><strong>Lo que gym-crm rechaza no llega al servicio de horas</strong>: ni datos inválidos, ni trainers inexistentes, ni pedidos sin token, ni terceros</td></tr>
+    <tr><td><code>resilience</code></td><td>11</td><td>Caen y vuelven el servicio de horas (gym-crm sigue agendando y las horas se ponen al día después), el broker (los avisos guardados sobreviven al reinicio) y la base; el health refleja la realidad</td></tr>
+    <tr><td><code>dead_letters</code></td><td>4</td><td>Un mensaje que no es un aviso, puesto directo en la cola, va a la DLQ y no bloquea a los siguientes</td></tr>
+    <tr><td><code>service_security</code></td><td>5</td><td>Cada puerta solo confía en sus credenciales: un token de usuario no sirve en el servicio de horas ni uno de servicio en gym-crm; el broker rechaza otras credenciales</td></tr>
+    <tr><td><code>traceability</code></td><td>7</td><td>Un mismo id de transacción en los logs de los dos servicios; ningún password, token ni secreto en ningún log</td></tr>
+    <tr><td><code>scaling</code></td><td>4</td><td>Dos copias del servicio de horas sobre la misma cola y la misma base: ni un aviso perdido ni contado dos veces</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <span class="ttl">Por qué esos puertos (20000–29999)</span>
+    En Windows, un puerto «libre» elegido por el sistema (rango 49152 en adelante) puede ser ocupado por <em>otra conexión saliente</em> mientras el servidor está apagado en un escenario de caída,
+    y entonces el reinicio en el mismo puerto falla. La primera corrida completa lo mostró: 43 de 74 escenarios cayeron con «Port ... was already in use». La clase <code>FreePort</code> elige puertos fuera de ese rango.
+  </div>
+</section>
+
+<!-- ========================= 09 TEST-SUPPORT ========================= -->
+<section id="soporte">
+  <h2>test-support y el código limpio</h2>
+  <p>Los tres juegos de escenarios necesitan lo mismo: un cliente HTTP, un broker y una base en la JVM, una sonda para leer colas, pasos para verificar status y cabeceras. Escribirlo tres veces habría sido
+  copiar y pegar, así que vive <strong>una sola vez</strong> en el módulo <code>test-support</code>, que ningún servicio usa en ejecución (los consumidores lo declaran con alcance <code>test</code>).</p>
+  <div class="tablewrap"><table>
+    <tr><th>Pieza</th><th>Para qué sirve</th><th>Principio</th></tr>
+    <tr><td><code>ApiClient</code> / <code>ApiResponse</code></td><td>Cliente HTTP del JDK: nunca lanza excepción por un 4xx o 5xx, porque en un test de API el error es un <em>resultado esperado</em></td><td>KISS (sin librería de más)</td></tr>
+    <tr><td><code>GymApi</code>, <code>Json</code></td><td>«Registrar un trainee», «agendar un training»: una operación de negocio por método, con JSON armado por Jackson (nunca concatenando comillas)</td><td>DRY · <em>Facade</em></td></tr>
+    <tr><td><code>AbstractScenarioWorld</code></td><td>Lo común de los tres «mundos de escenario»: la última respuesta, el dato anotado, el sufijo único y el reemplazo de <code>{Ana Lopez}</code> por el username real; cada mundo solo dice <em>cómo se resuelve un nombre</em></td><td>DRY · <em>Template Method</em></td></tr>
+    <tr><td><code>ScenarioContext</code>, <code>DeadLetterContext</code></td><td>Interfaces mínimas que los pasos comunes necesitan; el mundo de cada módulo las implementa</td><td>SOLID: <em>I</em> (segregación) y <em>D</em> (inversión de dependencias)</td></tr>
+    <tr><td><code>HttpResponseSteps</code>, <code>DeadLetterSteps</code>, <code>ApplicationLogSteps</code></td><td>Los pasos que sirven para cualquier servicio, escritos una vez</td><td>DRY</td></tr>
+    <tr><td><code>EmbeddedTestBroker</code>, <code>EmbeddedTestMongo</code></td><td>Servidores reales en la JVM que se apagan y encienden en el mismo puerto</td><td>—</td></tr>
+    <tr><td><code>QueueProbe</code>, <code>DeadLetters</code>, <code>LogCapture</code>, <code>FreePort</code></td><td>Leer y publicar en colas; ver solo los mensajes muertos <em>de este escenario</em>; capturar el log; elegir puertos seguros</td><td>SRP (una responsabilidad cada una)</td></tr>
+  </table></div>
+  <div class="callout ok">
+    <span class="ttl">Cada módulo elige qué pasos comunes usa</span>
+    Los pasos comunes están en paquetes separados y cada módulo incluye en su <code>glue</code> solo los que le sirven: gym-crm no tiene cola de mensajes muertos, así que no incluye <code>DeadLetterSteps</code>
+    (Spring no encontraría el <code>DeadLetterContext</code> que ese paso necesita). Agregar un tercer servicio es implementar las interfaces y elegir paquetes.
+  </div>
+  <p>Las piezas de apoyo <strong>también se prueban</strong> (40 tests): si el broker de prueba mintiera, los escenarios mentirían con él.</p>
+</section>
+
+<!-- ========================= 10 ELEGIR ========================= -->
+<section id="elegir">
+  <h2>Elegir qué correr</h2>
+  <p>La consigna pide poder correr los tests desde la línea de comandos eligiendo <strong>un conjunto</strong>: un solo endpoint, o todos. Cada escenario lleva <strong>etiquetas</strong> y Cucumber
+  filtra por una expresión de etiquetas. El script <code>scripts/cucumber.sh</code> arma el comando de Maven y corre <strong>solo</strong> Cucumber (los unitarios no corren).</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre>scripts/cucumber.sh gym-crm                                   <span class="c"># todos los escenarios de componente de gym-crm</span>
+scripts/cucumber.sh gym-crm "@login"                          <span class="c"># todo el login</span>
+scripts/cucumber.sh gym-crm "@login and @brute-force"         <span class="c"># solo el bloqueo por intentos fallidos</span>
+scripts/cucumber.sh gym-crm "@add-training and @negative"     <span class="c"># POST /api/trainings, solo los casos de error</span>
+scripts/cucumber.sh workload "@get-workload-month"            <span class="c"># GET /api/trainer-workloads/{u}/years/{y}/months/{m}</span>
+scripts/cucumber.sh workload "@dead-letters"                  <span class="c"># mensajes inválidos a la cola de mensajes muertos</span>
+scripts/cucumber.sh integration "@resilience"                 <span class="c"># caídas y recuperaciones de la plataforma real</span>
+scripts/cucumber.sh all "@security"                           <span class="c"># la seguridad, en los tres juegos de tests</span></pre></div>
+  <div class="tablewrap"><table>
+    <tr><th>Etiqueta</th><th>Qué selecciona</th></tr>
+    <tr><td><code>@positive</code>, <code>@negative</code>, <code>@edge</code></td><td>El tipo de caso: el camino feliz, el que debe fallar con un error claro, y los límites</td></tr>
+    <tr><td><code>@security</code>, <code>@resilience</code>, <code>@observability</code>, <code>@nfr</code></td><td>Los requisitos no funcionales</td></tr>
+    <tr><td>Un <strong>endpoint</strong>: <code>@login</code>, <code>@add-training</code>, <code>@get-workload-month</code>…</td><td>Todos los escenarios de ese endpoint (se logra con bloques <code>Rule:</code> con etiqueta dentro de cada archivo)</td></tr>
+    <tr><td><code>@smoke</code></td><td>Un solo escenario de integración: el camino más corto, para comprobar que la plataforma arranca</td></tr>
+  </table></div>
+  <ul>
+    <li><strong>Se combinan</strong> con <code>and</code>, <code>or</code>, <code>not</code> y paréntesis: <code>"@security and not @brute-force"</code>.</li>
+    <li><strong>Por nombre</strong>, para un escenario puntual: <code>-Dcucumber.filter.name=".*Deleting a profile twice.*"</code>. La expresión tiene que coincidir con el nombre <em>completo</em>, por eso los <code>.*</code> de los extremos.</li>
+    <li>Los informes (HTML y JSON) de cada corrida quedan en <code>&lt;módulo&gt;/target/cucumber-reports</code>.</li>
+  </ul>
+</section>
+
+<!-- ========================= 11 NFR ========================= -->
+<section id="nfr">
+  <h2>Requisitos no funcionales</h2>
+  <p>La consigna pide que los requisitos «de calidad» (login, permisos, logs, caídas) <strong>también</strong> estén probados con escenarios, no solo los casos de negocio. Dónde está cada uno:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Requisito</th><th>Cómo se prueba</th><th>Dónde</th></tr>
+    <tr><td><strong>Login y bloqueo</strong></td><td>Token Bearer; mismo error para usuario inexistente y clave incorrecta; tres fallos bloquean cinco minutos <em>(se mueve el reloj, nadie espera)</em>; un login bueno limpia los fallos; el bloqueo de uno no afecta a otro; las credenciales en la URL se rechazan</td><td><code>login</code>, <code>password</code>, <code>logout</code></td></tr>
+    <tr><td><strong>Permisos</strong></td><td>Nadie lee, cambia ni borra el perfil de otro; un trainee no usa los endpoints de trainer; un tercero no agenda un training ajeno; un perfil inexistente se responde igual que uno ajeno</td><td><code>permissions</code>, <code>trainings</code>; en integración, <code>negative_flows</code> y <code>training_deletion</code></td></tr>
+    <tr><td><strong>Tokens</strong></td><td>Sin token, de otra clave, <code>alg=none</code>, adulterado, vencido, malformado, de otro servicio, sin el scope: cada defecto recibe un 401 o 403 con <em>la misma</em> forma de respuesta (nadie aprende por qué falló)</td><td><code>security</code> de cada servicio; <code>service_security</code></td></tr>
+    <tr><td><strong>Logs con niveles, sin datos sensibles</strong></td><td>Un token rechazado es una línea <code>WARN</code> sin el token; un aviso aplicado es <code>INFO</code>; no aparece ningún password, token ni secreto, <em>y</em> el log sí registra lo que pasó</td><td><code>observability</code>; <code>traceability</code></td></tr>
+    <tr><td><strong>Trazabilidad</strong></td><td>Cada respuesta trae <code>X-Transaction-Id</code>; un mismo id aparece en los logs de gym-crm y del servicio de horas (viaja dentro del mensaje)</td><td><code>observability</code>, <code>messaging</code>; <code>traceability</code></td></tr>
+    <tr><td><strong>Resiliencia</strong></td><td>Broker caído o lento → el training no se crea y se avisa (503/504); base caída → 503 con <code>Retry-After</code>; al volver, todo se recupera solo y nada se pierde</td><td><code>resilience</code>, <code>messaging</code>; integración: <code>resilience</code></td></tr>
+    <tr><td><strong>Concurrencia y escalado</strong></td><td>Muchos avisos de varios trainers en paralelo suman exacto; dos copias del servicio sobre la misma cola y base no pierden ni duplican</td><td><code>workload_updates</code>; <code>scaling</code></td></tr>
+    <tr><td><strong>Manejo de excepciones</strong></td><td>Todo error es un <code>ProblemDetail</code> (RFC 7807) con status y detalle; la entrada hostil no da 5xx (lo verifican los escenarios negativos y los tests de fuzzing de las tareas anteriores); ningún error expone datos internos del servicio ni de la base</td><td>Escenarios <code>@negative</code> de todos los archivos</td></tr>
+  </table></div>
+  <div class="callout concept">
+    <span class="ttl">«Que no aparezca» solo vale si «lo que debería aparecer» aparece</span>
+    Un log mudo tampoco tiene passwords. Por eso los escenarios de logs afirman <strong>las dos cosas</strong>: que el log registra el hecho (con su usuario, su nivel) <em>y</em> que no contiene el secreto.
+    Si solo se afirmara lo segundo, el test pasaría aunque el servicio dejara de loguear.
+  </div>
+</section>
+
+<!-- ========================= 12 ETAPAS ========================= -->
+<section id="etapas">
+  <h2>Las 5 etapas y la auditoría</h2>
+  <p>Trabajé por partes, y al final de cada una verifiqué de verdad (tests <em>y</em> rompiendo el código de producción a propósito) antes de seguir.</p>
+
+  <article class="stage" id="etapa-1">
+    <div class="stage-head"><span class="num">1</span><h3>La base y los dos primeros archivos</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>El módulo <code>test-support</code> (cliente HTTP, broker de prueba, sonda de colas) y Cucumber 7.20.1 en el <code>pom</code> raíz.</li>
+      <li>El contexto de Spring compartido, el mundo del escenario (con el sufijo único) y el reloj controlable.</li>
+      <li><code>registration</code> y <code>login</code>: 45 escenarios positivos, negativos y de bloqueo por intentos fallidos.</li>
+    </ul>
+    <h4>Para qué sirve</h4>
+    <p>Fija el estilo antes de multiplicarlo: cómo se escribe un paso, cómo se evita que los escenarios se pisen, cómo se mueve el tiempo.</p>
+    <div class="result">45 escenarios verdes. Rompí a propósito el umbral del bloqueo y el separador del username: los escenarios lo detectaron.</div>
+  </article>
+
+  <article class="stage" id="etapa-2">
+    <div class="stage-head"><span class="num">2</span><h3>El resto de gym-crm</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Perfiles, trainings, activación, logout, contraseña, permisos, seguridad, mensajería y observabilidad: <strong>254 escenarios</strong> en 12 archivos.</li>
+    </ul>
+    <div class="result">871 tests, 98,87 % de líneas. Cinco mutaciones de producción (la guarda de acceso al perfil, la revocación del token, el aviso al servicio de horas, un token escrito en el log, la regla de quién participa) y las cinco detectadas.</div>
+  </article>
+
+  <article class="stage" id="etapa-3">
+    <div class="stage-head"><span class="num">3</span><h3>El servicio de horas</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li><strong>165 escenarios</strong> en seis archivos: avisos, consultas, mensajes muertos, seguridad, resiliencia y observabilidad. El test hace de gym-crm (publica en la cola) y de cliente (consulta por HTTP).</li>
+      <li>El broker y MongoDB reales en la JVM del test, que se apagan y encienden en el mismo puerto.</li>
+    </ul>
+    <h4>Qué cambié en producción</h4>
+    <p>Dos defectos reales que los escenarios encontraron (sección 14).</p>
+  </article>
+
+  <article class="stage" id="etapa-4">
+    <div class="stage-head"><span class="num">4</span><h3>La integración</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>El módulo <code>integration-tests</code>: arranca los tres jars como procesos, MongoDB en la JVM, y <strong>74 escenarios</strong> en ocho archivos.</li>
+    </ul>
+    <div class="result">Cinco mutaciones de producción (la audiencia del JWT, un DELETE aplicado como ADD, el id de transacción que no viaja, los errores del JMS tragados, el broker sin autenticación): 15 escenarios fallaron, todos esperados.</div>
+  </article>
+
+  <article class="stage" id="etapa-5">
+    <div class="stage-head"><span class="num">5</span><h3>Etiquetas por endpoint, script, README y copia limpia</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Etiquetas por endpoint con bloques <code>Rule:</code>, el script <code>scripts/cucumber.sh</code> y el README reescrito.</li>
+      <li>Un <code>mvn clean verify</code> desde una copia limpia del repo: todo verde con las reglas de cobertura cumplidas.</li>
+    </ul>
+  </article>
+
+  <article class="stage" id="etapa-6">
+    <div class="stage-head"><span class="num">6</span><h3>La auditoría (esta pasada)</h3></div>
+    <h4>Qué hice</h4>
+    <ul>
+      <li>Releí la consigna y la rúbrica contra el repo, línea por línea.</li>
+      <li>Busqué código repetido entre los tres juegos de pruebas y lo llevé a <code>test-support</code>: la base común de los mundos de escenario, los pasos de mensajes muertos y de logs, y el cliente de la API de gym-crm.</li>
+      <li>Corregí la documentación que había quedado vieja (el README de gym-crm decía 617 tests y no mencionaba Cucumber; seis etiquetas no estaban documentadas).</li>
+      <li>Volví a correr <strong>todo</strong> desde cero.</li>
+    </ul>
+    <div class="result">Las 254 + 165 + 74 escenarios siguen verdes con los mismos números de pasos (1329 / 690 / 507): la refactorización no cambió ningún comportamiento.</div>
+  </article>
+</section>
+
+<!-- ========================= 13 VERIFICACION ========================= -->
+<section id="verificacion">
+  <h2>Cómo lo verifiqué</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Módulo</th><th>Tests</th><th>Cobertura de líneas</th></tr>
+    <tr><td><code>gym-crm</code></td><td>871 (254 son escenarios de componente)</td><td>98,9 %</td></tr>
+    <tr><td><code>trainer-workload-service</code></td><td>502 (165 son escenarios de componente; 8 opcionales contra un <code>mongod</code> real)</td><td>99,3 %</td></tr>
+    <tr><td><code>message-broker</code></td><td>23</td><td>100 %</td></tr>
+    <tr><td><code>discovery-server</code></td><td>6</td><td>100 %</td></tr>
+    <tr><td><code>test-support</code></td><td>40</td><td>sin regla (no es código de producción)</td></tr>
+    <tr><td><code>integration-tests</code></td><td>74 escenarios (507 pasos)</td><td>sin código de producción</td></tr>
+  </table></div>
+  <div class="cov"><span>gym-crm</span><div class="track"><div class="fill" style="width:98.9%"></div></div><b>98,9 %</b></div>
+  <div class="cov"><span>trainer-workload-service</span><div class="track"><div class="fill" style="width:99.3%"></div></div><b>99,3 %</b></div>
+  <div class="cov"><span>message-broker</span><div class="track"><div class="fill" style="width:100%"></div></div><b>100 %</b></div>
+  <div class="cov"><span>discovery-server</span><div class="track"><div class="fill" style="width:100%"></div></div><b>100 %</b></div>
+  <p class="small muted">El build exige al menos 80 %. Los escenarios de integración no suman cobertura (corren los jars en otros procesos): la cobertura sale de los tests de cada servicio.</p>
+
+  <h3>Cuatro ideas que usé</h3>
+  <ul>
+    <li><strong>Romper a propósito (mutaciones).</strong> Cambié el código de producción para que haga algo mal y comprobé que <em>algún</em> escenario falla; después lo revertí. Un test que nunca falla no prueba nada.</li>
+    <li><strong>Un build completo y limpio al final.</strong> Las corridas sueltas salían verdes y escondieron un error: solo la corrida completa mostró el de los puertos de Windows (sección 14). La regla es cerrar cada etapa con un <code>mvn clean verify</code> de todo el repo.</li>
+    <li><strong>Independencia (la <em>I</em> de FIRST).</strong> El motor de Cucumber para JUnit <em>no</em> mezcla el orden de los escenarios (lo comprobé: el informe salió siempre alfabético). Para comprobar que ninguno depende de otro corrí cada juego en dos mitades complementarias, <code>@negative</code> y <code>not @negative</code>, por separado: 160 + 94 = 254 en gym-crm y 107 + 58 = 165 en el servicio de horas, todo verde.</li>
+    <li><strong>Esperas con condición, nunca pausas fijas.</strong> Awaitility espera «hasta que la cola esté vacía» o «hasta que aparezca el valor», con tope de tiempo.</li>
+  </ul>
+</section>
+
+<!-- ========================= 14 HALLAZGOS ========================= -->
+<section id="hallazgos">
+  <h2>Lo que encontré probando</h2>
+  <p>Probar sirve para encontrar errores de verdad. Los dos primeros eran <strong>defectos de producción</strong> (corregidos, con su test unitario); el resto, de la infraestructura de pruebas o de la documentación:</p>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Qué pasaba</th><th>Cómo lo encontré</th><th>Arreglo</th></tr>
+    <tr><td>1</td><td><strong>Producción:</strong> el motivo con que el servicio de horas mandaba un mensaje a la DLQ <strong>repetía los valores recibidos</strong>, que podían ser datos sensibles</td><td>El escenario «el motivo nombra el campo pero nunca repite el valor»</td><td><code>WorkloadMessageConverter.describe</code> solo nombra campos y errores de formato</td></tr>
+    <tr><td>2</td><td><strong>Producción:</strong> un año enorme en la URL de consulta daba <strong>500</strong> en vez de 400</td><td>El escenario «un año demasiado grande para ser una fecha»</td><td><code>@Positive @Max(Year.MAX_VALUE)</code> en el parámetro</td></tr>
+    <tr><td>3</td><td>En Windows, un puerto «libre» del sistema (rango 49152+) puede quedar tomado por otra conexión mientras un servidor está apagado: <strong>43 de 74</strong> escenarios de integración cayeron con «puerto ya en uso»</td><td>La primera corrida completa del repo (las corridas sueltas salían verdes)</td><td><code>FreePort</code>: puertos 20000–29999, sin repetir; y si la plataforma no se restaura, falla rápido</td></tr>
+    <tr><td>4</td><td>Con el broker realmente apagado, gym-crm respondía <strong>504</strong> y no 503: la conexión guardada muere a mitad del envío y el resultado es ambiguo</td><td>Al correr el escenario «broker caído»</td><td>Un paso que acepta «503 o 504» (ambos son un <code>ProblemDetail</code>), con la explicación del diseño</td></tr>
+    <tr><td>5</td><td>La sonda de colas reintentaba una vez y <strong>tapaba la causa real</strong> de un rechazo de credenciales (aparecía «Stopped»)</td><td>El escenario de credenciales del broker</td><td>Se abre la conexión directo con <code>ActiveMQConnectionFactory</code> y se afirma <code>JMSSecurityException</code></td></tr>
+    <tr><td>6</td><td>Había escrito que los escenarios corrían «en orden aleatorio»: <strong>era falso</strong>, el motor lo ignora</td><td>El informe salió alfabético</td><td>Se corrigió el README y se probó la independencia con mitades complementarias</td></tr>
+    <tr><td>7</td><td>El filtro por nombre devolvía 0 escenarios con una palabra suelta</td><td>Probándolo en serio</td><td>La expresión debe coincidir con el nombre <em>completo</em>: <code>.*texto.*</code>; README corregido</td></tr>
+    <tr><td>8</td><td>Los logs de los procesos se acumulaban entre corridas y podían mostrar líneas de una anterior</td><td>Revisando <code>target/platform-logs</code></td><td>Se borran los de la corrida previa al arrancar</td></tr>
+    <tr><td>9</td><td><strong>Auditoría:</strong> los tres «mundos de escenario» tenían ~40 líneas idénticas; cuatro pasos de DLQ y tres de logs estaban escritos dos veces; la integración armaba los JSON con <code>String.format</code> y repetía las llamadas a gym-crm</td><td>Releyendo todo el código nuevo en busca de repetición</td><td>Se llevaron a <code>test-support</code>: <code>AbstractScenarioWorld</code>, <code>DeadLetterSteps</code>, <code>ApplicationLogSteps</code>, <code>GymApi</code> y <code>Json</code></td></tr>
+    <tr><td>10</td><td><strong>Auditoría:</strong> la cuenta de integración (<code>Account</code>) mostraba password y token en su <code>toString</code>: si terminaba en el mensaje de un fallo, el reporte los filtraba</td><td>Revisando qué datos sensibles pueden llegar a un reporte</td><td><code>toString</code> con <code>****</code>, como ya tenía la de componente</td></tr>
+    <tr><td>11</td><td><strong>Auditoría:</strong> el README de gym-crm decía 617 tests y no mencionaba Cucumber; seis etiquetas no estaban documentadas</td><td>Comparando cada etiqueta de los <code>.feature</code> con el README</td><td>Documentación al día</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 15 RUBRICA ========================= -->
+<section id="rubrica">
+  <h2>Rúbrica y evidencia</h2>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Criterio</th><th>Pts</th><th>Evidencia</th></tr>
+    <tr><td>1</td><td>Todo lo funcional; la aplicación compila y corre sin errores</td><td>60</td><td>Los dos puntos del PDF: <strong>componente</strong> de los dos microservicios (254 + 165 escenarios) e <strong>integración</strong> de la plataforma (74), en BDD, con casos positivos, negativos y de borde. <code>mvn clean verify</code> del repo entero: BUILD SUCCESS, con todas las reglas de cobertura cumplidas.</td></tr>
+    <tr><td>2</td><td>Código limpio (SOLID, KISS, DRY), patrones</td><td>10</td><td>Lo común vive una vez en <code>test-support</code> (base de mundos, pasos de DLQ, de logs y de HTTP, cliente de la API); <em>Template Method</em>, <em>Facade</em>, interfaces mínimas para los pasos comunes; una clase de pasos por tema; sin código muerto ni imports sin usar; comentarios que explican el porqué.</td></tr>
+    <tr><td>3</td><td>Logging completo y sin datos sensibles</td><td>10</td><td>Los escenarios <strong>verifican</strong> el logging de los servicios: niveles (<code>WARN</code> / <code>INFO</code>), id de transacción de punta a punta, ningún password, token ni clave en ningún log; los logs de los tres procesos se conservan por separado; las cuentas de prueba no muestran sus secretos en los reportes.</td></tr>
+    <tr><td>4</td><td>Tests con ≥ 80 % de líneas y FIRST</td><td>10</td><td>98,9 % en gym-crm y 99,3 % en el servicio de horas; <strong>F</strong>: los unitarios son rápidos y los de componente tardan uno o dos minutos; <strong>I</strong>: nombres únicos por escenario y mitades complementarias; <strong>R</strong>: sin instalar nada (broker y base dentro de la JVM, puertos seguros); <strong>S</strong>: cada escenario afirma; <strong>T</strong>: se escribieron junto con cada etapa.</td></tr>
+    <tr><td>5</td><td>Específicos: positivos, negativos y de borde con excepciones; requisitos no funcionales; línea de comandos con selección</td><td>10</td><td><code>@positive</code> / <code>@negative</code> / <code>@edge</code> (267 de 419 de componente son negativos); login, bloqueo y permisos con escenarios propios; <code>scripts/cucumber.sh</code> elige un endpoint (<code>"@login"</code>), una combinación (<code>"@login and @brute-force"</code>), un nombre o todo.</td></tr>
+  </table></div>
+</section>
+
+<!-- ========================= 16 EJECUTAR ========================= -->
+<section id="ejecutar">
+  <h2>Cómo ejecutarlo</h2>
+  <p>Hace falta JDK 21 y Maven. En Windows, Git Bash para el script. No hace falta Docker ni instalar MongoDB.</p>
+  <div class="code"><button class="copy" type="button">Copiar</button><pre><span class="c"># Todo: unitarios + componente + integración + reglas de cobertura (entre 10 y 17 minutos, según la máquina)</span>
+mvn clean verify
+
+<span class="c"># Solo un servicio (con test-support, que necesita)</span>
+mvn -pl gym-crm -am verify
+
+<span class="c"># Solo Cucumber, todo un juego</span>
+scripts/cucumber.sh gym-crm
+scripts/cucumber.sh workload
+scripts/cucumber.sh integration
+
+<span class="c"># Solo un endpoint, o una combinación</span>
+scripts/cucumber.sh gym-crm "@add-training"
+scripts/cucumber.sh gym-crm "@add-training and @negative"
+scripts/cucumber.sh workload "@get-workload-month or @search-workload"
+
+<span class="c"># Un escenario por su nombre completo</span>
+scripts/cucumber.sh gym-crm "" "-Dcucumber.filter.name=.*Deleting a profile twice.*"
+
+<span class="c"># Comprobar solo que cada paso existe, sin ejecutar nada</span>
+scripts/cucumber.sh gym-crm "@login" -Dcucumber.execution.dry-run=true</pre></div>
+  <div class="callout ok">
+    <span class="ttl">En PowerShell</span>
+    Cada argumento <code>-D…</code> va entre comillas, y la expresión de etiquetas lleva espacios:
+    <code>mvn -B -pl gym-crm -am test "-Dtest=CucumberComponentTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dcucumber.filter.tags=@login and @brute-force"</code>
+  </div>
+  <ul>
+    <li><strong>Informes</strong> de cada corrida (HTML y JSON): <code>&lt;módulo&gt;/target/cucumber-reports</code>. Los logs de los tres procesos de la integración: <code>integration-tests/target/platform-logs</code>.</li>
+    <li>Los de integración necesitan los jars ya empaquetados: por eso corren en <code>verify</code>, y <code>scripts/cucumber.sh integration</code> arma los jars antes.</li>
+  </ul>
+</section>
+
+<!-- ========================= 17 DECISIONES ========================= -->
+<section id="decisiones">
+  <h2>Decisiones y límites</h2>
+  <ul>
+    <li><strong>Los de componente viven dentro de cada servicio</strong> (<code>com.gymcrm.component</code>, features en <code>src/test/resources/features</code>), no en un módulo aparte: así cada servicio se prueba solo con <code>mvn -pl</code>. Los de integración sí tienen módulo propio porque dependen de <em>varios</em> servicios.</li>
+    <li><strong>Cucumber 7.20.1 a propósito.</strong> Las versiones 7.2x y 7.3x exigen JUnit 5.13 o más, y Spring Boot 3.4.1 trae 5.11. Se fija una sola vez en el <code>pom</code> raíz con el BOM de Cucumber.</li>
+    <li><strong>MongoDB de la integración es un servidor en la JVM</strong> (<code>mongo-java-server</code>): sin instalar nada y repetible, pero es una reimplementación (no construye índices). Los índices se prueban con el grupo opcional contra un <code>mongod</code> real de la tarea anterior. Tras un «la base vuelve», el servidor vuelve <strong>vacío</strong>: lo que se comprueba es que el servicio la reencuentra, no que los datos persistan.</li>
+    <li><strong>Apagar un proceso en Windows es una caída brusca</strong> (<code>Process.destroy()</code> equivale a matarlo). Sirve para lo que se quiere probar (los avisos guardados en disco sobreviven), pero <strong>no</strong> prueba un apagado ordenado.</li>
+    <li><strong>No hay orden aleatorio de escenarios</strong>: el motor lo ignora. La independencia se comprobó con mitades complementarias, no con una mezcla.</li>
+    <li><strong>Los de integración no suman cobertura</strong> (los jars corren en otros procesos) y tardan entre 4 y 10 minutos, por eso solo corren en <code>verify</code>.</li>
+    <li><strong>Eureka no se levanta en la integración</strong> (<code>--eureka.client.enabled=false</code>): los servicios se hablan por la cola, no por descubrimiento.</li>
+    <li><strong>Lo que corrí solo en Windows con Git Bash</strong>: el script <code>cucumber.sh</code> está pensado para cualquier shell POSIX, pero no lo probé en Linux ni macOS.</li>
+    <li>Quedaron fuera, por no ser parte de la consigna: pruebas de carga, de la interfaz de Swagger en un navegador y de un apagado ordenado de los servicios.</li>
+  </ul>
+</section>
+
+<!-- ========================= 18 REPASO ========================= -->
+<section id="repaso">
+  <h2>Preguntas de repaso</h2>
+  <p class="muted small">Tocá cada pregunta para ver la respuesta.</p>
+
+  <details><summary><span class="q">1.</span>¿Qué diferencia hay entre un test de componente y uno de integración en este proyecto?</summary>
+    <p>El de componente prueba <strong>un servicio</strong> como caja negra: es real (en un puerto, con Spring Security, su base y su listener) y sus vecinos son servidores de prueba <em>dentro de la JVM del test</em>. El de integración prueba <strong>los servicios juntos</strong>: los jars reales corren como procesos y solo MongoDB está en la JVM. El primero responde «¿este servicio cumple?»; el segundo, «¿cumplen juntos?».</p></details>
+
+  <details><summary><span class="q">2.</span>¿Por qué los escenarios de integración corren en <code>verify</code> y no en <code>test</code>?</summary>
+    <p>Porque necesitan los <strong>jars empaquetados</strong>, que solo existen después de <code>package</code>. Los corre Failsafe en <code>verify</code>. Con <code>mvn test</code> no hacen nada, así que el ciclo rápido no depende de ellos.</p></details>
+
+  <details><summary><span class="q">3.</span>El feature dice «Ana Lopez» pero el username real es otro. ¿Por qué, y quién hace la traducción?</summary>
+    <p>Todos los escenarios comparten la base. Si dos registraran a «Ana Lopez» se pisarían los datos. El <strong>mundo del escenario</strong> le agrega al apellido seis letras al azar y los pasos traducen; el feature no se entera. Así cada escenario es independiente de los demás y del orden (la <em>I</em> de FIRST).</p></details>
+
+  <details><summary><span class="q">4.</span>¿Por qué los pasos que publican en la cola esperan a que quede vacía en vez de dormir un rato?</summary>
+    <p>Un mensaje sigue en la cola hasta que el servicio lo <strong>confirma</strong>, y lo confirma cuando terminó de guardarlo en la base. «Cola vacía» significa «ya se aplicó». Una pausa fija sería lenta si sobra y frágil si falta.</p></details>
+
+  <details><summary><span class="q">5.</span>¿Para qué sirve afirmar que el log <em>sí</em> registra algo, si lo que se quiere probar es que <em>no</em> hay passwords?</summary>
+    <p>Porque un log mudo tampoco los tiene. Si solo se afirmara «no aparece el password», el test pasaría aunque el servicio dejara de loguear. Los escenarios afirman las dos cosas: el hecho registrado (con su usuario y nivel) <em>y</em> la ausencia del secreto.</p></details>
+
+  <details><summary><span class="q">6.</span>¿Cómo se prueba que «tres intentos fallidos bloquean cinco minutos» sin esperar cinco minutos?</summary>
+    <p>Con un <strong>reloj controlable</strong> (<code>MutableClock</code>), un bean que reemplaza al reloj real en el contexto de prueba. Los pasos «5 minutes go by» lo adelantan. El bloqueo y la expiración del JWT usan ese mismo reloj, así que el comportamiento es el real.</p></details>
+
+  <details><summary><span class="q">7.</span>Con el broker apagado, ¿por qué gym-crm responde 503 o 504 y el escenario acepta los dos?</summary>
+    <p>Si no pudo ni conectar, nada se envió: <strong>503</strong>. Si la conexión que tenía guardada muere <em>a mitad del envío</em>, no sabe si el mensaje salió: es ambiguo, <strong>504</strong>, y por eso no compensa. Es el diseño de la tarea de mensajería. Las dos respuestas son un <code>ProblemDetail</code> y en ambas el training no se crea.</p></details>
+
+  <details><summary><span class="q">8.</span>¿Qué hace la expresión <code>"@login and @brute-force"</code> y por qué lleva comillas?</summary>
+    <p>Corre solo los escenarios que tienen <strong>las dos</strong> etiquetas (el bloqueo por intentos fallidos). Admite <code>and</code>, <code>or</code>, <code>not</code> y paréntesis. Lleva comillas porque contiene espacios: sin ellas el shell la partiría en argumentos.</p></details>
+
+  <details><summary><span class="q">9.</span>¿Por qué el filtro por nombre necesita <code>.*</code> a los costados?</summary>
+    <p>Cucumber exige que la expresión regular coincida con el nombre <strong>completo</strong> del escenario, no con un pedazo. <code>Deleting</code> a secas no encuentra nada; <code>.*Deleting a profile twice.*</code> sí.</p></details>
+
+  <details><summary><span class="q">10.</span>¿Por qué no se usa el orden aleatorio de escenarios, y cómo se sabe entonces que son independientes?</summary>
+    <p>El motor de Cucumber para JUnit <strong>ignora</strong> <code>cucumber.execution.order=random</code> (el informe salió alfabético). Se probó corriendo cada juego en dos mitades complementarias, <code>@negative</code> y <code>not @negative</code>, por separado: si algún escenario dependiera de otro, una mitad fallaría.</p></details>
+
+  <details><summary><span class="q">11.</span>¿Qué pasó con los puertos y por qué se eligen entre 20000 y 29999?</summary>
+    <p>Los servidores que se apagan y vuelven en el mismo puerto necesitan que nadie lo tome mientras tanto. Los puertos «libres» que da el sistema están en el rango efímero de Windows (49152+), que también usan las conexiones salientes: una podía quedarse con el número y el reinicio fallaba. Fuera de ese rango no hay quien lo tome.</p></details>
+
+  <details><summary><span class="q">12.</span>¿Para qué sirve el gancho <code>@After restorePlatform</code> de la integración?</summary>
+    <p>Devuelve la plataforma a su estado normal al terminar <strong>cada</strong> escenario, pase lo que pase en él. Si un escenario apaga el broker y falla antes de volver a encenderlo, el siguiente no debe heredar un broker caído.</p></details>
+
+  <details><summary><span class="q">13.</span>¿Por qué <code>DeadLetterSteps</code> está en un paquete aparte del glue común?</summary>
+    <p>Porque gym-crm no tiene cola de mensajes muertos. Si sus pasos entraran en el glue de gym-crm, Spring buscaría un <code>DeadLetterContext</code> que no existe y el contexto no arrancaría. Cada módulo suma a su <code>glue</code> solo los paquetes que le sirven.</p></details>
+
+  <details><summary><span class="q">14.</span>¿Por qué <code>AbstractScenarioWorld</code> no puede tener métodos <code>final</code>?</summary>
+    <p>En los tests de componente el mundo es un bean <code>@ScenarioScope</code>, y Spring lo entrega como un <strong>proxy</strong> que hereda de la clase. Un método <code>final</code> no se puede sobrescribir: el proxy lo ejecutaría con sus propios campos vacíos en lugar de delegar en el mundo del escenario.</p></details>
+
+  <details><summary><span class="q">15.</span>¿Para qué sirve romper el código de producción a propósito (mutaciones)?</summary>
+    <p>Para comprobar que los escenarios <strong>pueden fallar</strong>. Cambié, por ejemplo, la audiencia del JWT del servicio de horas y verifiqué que los escenarios de «un token de otro servicio» fallaran; después revertí. Un test que nunca falla no prueba nada.</p></details>
+
+  <details><summary><span class="q">16.</span>¿Por qué el segundo borrado del mismo perfil da 404 y no resta las horas dos veces?</summary>
+    <p>El primer <code>DELETE</code> borra el perfil y sus trainings (y avisa un DELETE por cada uno al servicio de horas). El segundo ya no encuentra el perfil: 404, y como no hay nada que borrar, no publica ningún aviso. El escenario de integración comprueba que las horas quedan igual.</p></details>
+
+  <details><summary><span class="q">17.</span>La integración corre sin cobertura, ¿cómo se cumple el 80 %?</summary>
+    <p>La cobertura sale de los tests de cada servicio (los unitarios y los 254 y 165 escenarios de componente, que corren <em>dentro</em> de la JVM que mide JaCoCo). Los de integración ejercitan jars en otros procesos: sirven para comportamiento, no para medir líneas.</p></details>
+</section>
+
+<footer>
+  <p>Proyecto: <code>gym-platform</code> · construido sobre el commit <code>2c21984</code> en <code>main</code> · 493 escenarios Cucumber (254 + 165 de componente, 74 de integración) · cobertura 98,9 % y 99,3 %. Para el detalle técnico y los comandos, ver la sección «Pruebas» del <code>README.md</code> de la raíz.</p>
+</footer>
+
+</div></main>
+<script>
+(function () {
+  var root = document.documentElement;
+  try { var saved = localStorage.getItem('testing-theme'); if (saved) root.setAttribute('data-theme', saved); } catch (e) {}
+
+  function toggleTheme() {
+    var cur = root.getAttribute('data-theme');
+    if (!cur) cur = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('testing-theme', next); } catch (e) {}
+  }
+  document.getElementById('themeBtn').addEventListener('click', toggleTheme);
+  document.getElementById('themeBtnTop').addEventListener('click', toggleTheme);
+
+  var body = document.body;
+  document.getElementById('menuBtn').addEventListener('click', function () { body.classList.toggle('nav-open'); });
+  document.getElementById('scrim').addEventListener('click', function () { body.classList.remove('nav-open'); });
+  document.querySelectorAll('.toc a').forEach(function (a) { a.addEventListener('click', function () { body.classList.remove('nav-open'); }); });
+
+  var bar = document.getElementById('progress');
+  function onScroll() {
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h > 0 ? (window.scrollY / h) * 100 : 0) + '%';
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  var links = {};
+  document.querySelectorAll('.toc a').forEach(function (a) { links[a.getAttribute('href').slice(1)] = a; });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting && links[en.target.id]) {
+          Object.keys(links).forEach(function (k) { links[k].classList.remove('active'); });
+          links[en.target.id].classList.add('active');
+        }
+      });
+    }, { rootMargin: '-15% 0px -75% 0px' });
+    document.querySelectorAll('main section[id]').forEach(function (s) { io.observe(s); });
+  }
+
+  document.querySelectorAll('.code .copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.parentNode.querySelector('pre').innerText;
+      var done = function () { btn.textContent = '¡Copiado!'; setTimeout(function () { btn.textContent = 'Copiar'; }, 1500); };
+      try { navigator.clipboard.writeText(text).then(done, function () {}); } catch (e) {}
+    });
+  });
+})();
+</script>
+</body>
+</html>
