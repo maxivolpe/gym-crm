@@ -1,5 +1,6 @@
 package com.gymcrm.workload.support;
 
+import com.gymcrm.testsupport.mongo.EmbeddedTestMongo;
 import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;

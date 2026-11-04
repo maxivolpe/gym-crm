@@ -136,6 +136,30 @@ class WorkloadMessageConverterTest {
     }
 
     @Test
+    @DisplayName("el motivo de un valor ilegible nombra el campo y el tipo esperado, pero nunca cita el valor recibido")
+    void valorIlegible_motivoNoCitaElValor() throws Exception {
+        String reason = invalid(VALID_BODY.replace("45", "\"hunter2\"")).reason();
+
+        assertThat(reason).contains("trainingDuration").contains("int").doesNotContain("hunter2");
+    }
+
+    @Test
+    @DisplayName("el motivo de una fecha imposible nombra el campo, no la fecha que llego")
+    void fechaImposible_motivoNoCitaLaFecha() throws Exception {
+        String reason = invalid(VALID_BODY.replace("2026-10-16", "2026-02-30")).reason();
+
+        assertThat(reason).contains("trainingDate").doesNotContain("2026-02-30").doesNotContain("FEBRUARY");
+    }
+
+    @Test
+    @DisplayName("el motivo de un JSON roto dice donde se corto, no que texto llego")
+    void jsonRoto_motivoNoCitaElTexto() throws Exception {
+        assertThat(invalid("hunter2").reason()).contains("JSON mal formado").doesNotContain("hunter2");
+        assertThat(invalid("{\"trainerUsername\":\"x\", esto no es json").reason())
+                .contains("JSON mal formado").doesNotContain("esto");
+    }
+
+    @Test
     @DisplayName("un mensaje vacio o con JSON null es Invalid")
     void vacioONull_esInvalido() throws Exception {
         assertThat(invalid("")).isNotNull();

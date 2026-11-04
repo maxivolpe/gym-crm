@@ -378,46 +378,163 @@ seguridad Bearer (boton *Authorize*) y la cabecera `X-Transaction-Id`. Un test p
 ## Pruebas
 
 ```bash
-mvn clean verify            # los 4 modulos: tests + chequeo de cobertura (>= 80 % de lineas) + jars
-mvn -pl gym-crm -am verify  # un solo modulo
+mvn clean verify     # TODO: unitarios + componente + integracion + regla de cobertura (>= 80 % de lineas), entre 10 y 17 min segun la maquina
+mvn -pl gym-crm -am verify   # un solo modulo (con test-support, que necesita)
 ```
 
 | Modulo | Tests | Cobertura de lineas |
 |---|---|---|
-| `gym-crm` | 617 | 98,6 % |
-| `trainer-workload-service` | 333 (8 de ellos opcionales, contra un `mongod` real) | 99,3 % |
+| `gym-crm` | 871 (254 son escenarios Cucumber de componente) | 98,9 % |
+| `trainer-workload-service` | 502 (165 son escenarios Cucumber de componente; 8 opcionales, contra un `mongod` real) | 99,3 % |
 | `message-broker` | 23 | 100 % |
 | `discovery-server` | 6 | 100 % |
+| `test-support` | 40 (la libreria de pruebas que comparten los demas) | sin regla: no es codigo de produccion |
+| `integration-tests` | 74 escenarios Cucumber de integracion | sin codigo de produccion |
 
-- **Capas:** unitarios (Mockito, sin Spring), de slice (`@WebMvcTest`, `@DataMongoTest`) y de integracion con el contexto
-  completo y un servidor MongoDB real.
-- **MongoDB en los tests.** Los de integracion usan [mongo-java-server](https://github.com/bwaldvogel/mongo-java-server), un
-  servidor que habla el protocolo real de Mongo y corre **dentro de la JVM del test** (`EmbeddedTestMongo`): sin descargas ni
-  Docker, rapido y repetible. `@WithEmbeddedMongo` comparte un servidor en todo el build y le da a cada contexto una base de
-  nombre unico. Como es una reimplementacion (no construye los indices, no entiende el comando `hello` del health de Spring
-  Boot, no muestra planes), hay un grupo **opcional** de tests contra un `mongod` real:
-  `RealMongoIntegrationTest` (indice con `explain()`, health UP, tipos BSON, concurrencia). Se activa con la variable
-  `MONGODB_TEST_URI` y, sin ella, se omite:
+### Tres niveles de prueba
+
+| Nivel | Que prueba | Como | Donde |
+|---|---|---|---|
+| **Unitario / slice** | una clase o una capa | Mockito sin Spring, `@WebMvcTest`, `@DataMongoTest` | `src/test/java` de cada servicio |
+| **De componente** (Cucumber) | **un servicio entero**, como caja negra, por HTTP real y por la cola | el servicio real (`@SpringBootTest` con puerto) y sus vecinos reemplazados por servidores reales dentro de la JVM del test: un broker ActiveMQ y un servidor MongoDB | `CucumberComponentTest` en `gym-crm` y en `trainer-workload-service`; los `.feature` en `src/test/resources/features` |
+| **De integracion** (Cucumber) | **los servicios juntos**: gym-crm -> cola -> servicio de horas -> MongoDB | los **jars reales** de `message-broker`, `trainer-workload-service` y `gym-crm` como procesos aparte; solo MongoDB vive en la JVM del test | modulo `integration-tests` (`PlatformIT`) |
+
+Los tests de integracion necesitan los jars ya empaquetados, por eso corren con Failsafe en la fase `verify` (con `mvn test`
+no hacen nada, y asi el ciclo rapido no depende de ellos). Arrancan la plataforma completa una vez (unos 12 s) y los escenarios
+la comparten: cada uno usa sus propios usuarios, y los que apagan algo (un servicio, el broker, la base) lo dejan encendido
+al terminar. Toda la corrida tarda entre 4 y 10 minutos segun la maquina. Los logs de los tres procesos quedan en
+`integration-tests/target/platform-logs`.
+
+Los escenarios estan escritos en ingles (BDD: `Given / When / Then`), cada uno cuenta un caso de negocio, y los hay
+**positivos, negativos y de borde**; los requisitos no funcionales (login y bloqueo por intentos fallidos, permisos,
+tokens vencidos o falsificados, caidas y recuperacion, trazabilidad, que los logs no filtren secretos) tienen sus propios
+escenarios.
+
+### Elegir que tests correr (todos, o solo los de un endpoint)
+
+Cada escenario lleva **etiquetas** de Cucumber y se elige con una expresion de etiquetas. El script `scripts/cucumber.sh`
+arma el comando Maven que corresponde y corre **solo** Cucumber (los unitarios no corren):
 
 ```bash
-MONGODB_TEST_URI=mongodb://localhost:27017 mvn -pl trainer-workload-service test -Dtest=RealMongoIntegrationTest
+scripts/cucumber.sh gym-crm                                   # todos los escenarios de componente de gym-crm
+scripts/cucumber.sh gym-crm "@login"                          # todo el login
+scripts/cucumber.sh gym-crm "@login and @brute-force"         # solo el bloqueo por intentos fallidos
+scripts/cucumber.sh gym-crm "@add-training and @negative"     # POST /api/trainings, solo los casos de error
+scripts/cucumber.sh workload "@get-workload-month"            # GET /api/trainer-workloads/{u}/years/{y}/months/{m}
+scripts/cucumber.sh workload "@dead-letters"                  # mensajes invalidos que van a la cola de mensajes muertos
+scripts/cucumber.sh integration "@resilience"                 # caidas y recuperaciones de la plataforma real
+scripts/cucumber.sh all "@security"                           # la seguridad, en los tres juegos de tests
+scripts/cucumber.sh gym-crm "@login" -Dcucumber.execution.dry-run=true   # solo comprueba que los pasos existan
 ```
-- **La mensajeria se prueba con un broker ActiveMQ REAL dentro de la JVM** (`EmbeddedTestBroker`, con usuario y password; el del
-  microservicio con la misma politica de DLQ que `message-broker`), no con mocks de JMS: permite publicar de verdad, leer lo que llego a la cola,
-  hacer que el broker tarde (timeout de confirmacion), apagarlo (503) o dejar que un mensaje agote sus reintentos y aparezca
-  en la DLQ. Los tests de gym-crm verifican el rollback y la compensacion; los del microservicio, la DLQ, los reintentos, la
-  idempotencia y el orden por trainer con 3 consumidores.
-- **Mutaciones.** Los cambios mas delicados se probaron rompiendolos a proposito y comprobando que algun test falla:
-  la politica de DLQ y la autenticacion del broker, `JMSXGroupID`, la clasificacion 503/504, el chequeo de mensajes
-  repetidos, la sesion transaccional y el envio de invalidos a la DLQ.
+
+En Windows se corre con Git Bash (`bash scripts/cucumber.sh ...`), igual que `scripts/verify-platform.sh`. Sin el script, es
+el mismo filtro de Cucumber puesto a mano en Maven (las comillas son necesarias: la expresion lleva espacios):
+
+```bash
+mvn -B -pl gym-crm -am test -Dtest=CucumberComponentTest -Dsurefire.failIfNoSpecifiedTests=false -Dcucumber.filter.tags="@login and @brute-force"
+```
+```powershell
+# PowerShell: el argumento entero entre comillas, porque PowerShell parte los -D...con.puntos
+mvn -B -pl gym-crm -am test "-Dtest=CucumberComponentTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dcucumber.filter.tags=@login and @brute-force"
+```
+
+Se combinan con `and`, `or`, `not` y parentesis, por ejemplo `"@security and not @brute-force"`. Para un escenario puntual
+se puede filtrar por nombre, con una expresion regular que tiene que coincidir con el nombre **completo** del escenario (por
+eso los `.*` de los extremos): `scripts/cucumber.sh gym-crm "" "-Dcucumber.filter.name=.*Deleting a profile twice.*"` (una
+sola frase; la barra `|` no funciona bien en el `cmd` de Windows). Los informes de cada corrida (HTML y JSON) quedan en `<modulo>/target/cucumber-reports`.
+
+**Etiquetas comunes a los tres juegos de tests**
+
+| Etiqueta | Que selecciona |
+|---|---|
+| `@positive`, `@negative`, `@edge` | el tipo de caso: el camino feliz, el que debe fallar con un error claro, y los limites (un minuto, 1440 minutos, fin de anio...) |
+| `@security` | autenticacion, permisos, tokens (vencidos, mal firmados, de otro servicio), datos que no deben filtrarse |
+| `@resilience` | que pasa cuando cae el broker, la base o un servicio, y como se recupera |
+| `@observability` / `@logging` | ids de transaccion, niveles de log, que los logs no tengan secretos, health y metricas |
+| `@nfr` | los requisitos no funcionales del feature (seguridad, resiliencia, observabilidad) |
+| `@messaging`, `@dead-letters` | los avisos por la cola y los mensajes que no sirven |
+
+**`gym-crm`, por endpoint**
+
+| Etiqueta | Endpoint |
+|---|---|
+| `@registration` (`@trainee`, `@trainer`) | `POST /api/trainees`, `POST /api/trainers` |
+| `@login` (`@brute-force`) | `POST /api/auth/login` |
+| `@logout` | `POST /api/auth/logout` |
+| `@password` | `PUT /api/auth/password` |
+| `@activation` | `PATCH /api/trainees/{u}/status`, `PATCH /api/trainers/{u}/status` |
+| `@get-trainee`, `@update-trainee`, `@delete-trainee` | `GET`, `PUT`, `DELETE /api/trainees/{u}` |
+| `@get-trainer`, `@update-trainer` | `GET`, `PUT /api/trainers/{u}` |
+| `@add-training` (`@boundary`) | `POST /api/trainings` |
+| `@list-trainee-trainings`, `@list-trainer-trainings` | `GET /api/trainees/{u}/trainings`, `GET /api/trainers/{u}/trainings` |
+| `@training-types` | `GET /api/training-types` |
+| `@unassigned-trainers`, `@update-trainee-trainers` | `GET /api/trainees/{u}/unassigned-trainers`, `PUT /api/trainees/{u}/trainers` |
+| `@permissions` | que cada endpoint solo conteste al duenio del perfil |
+| `@trainee-profile`, `@trainer-profile`, `@trainings` | el archivo entero: todo lo de los perfiles de trainee, de trainer, o de los trainings |
+
+**`trainer-workload-service`, por endpoint y por tipo de aviso**
+
+| Etiqueta | Que selecciona |
+|---|---|
+| `@queries` (`@rest`) | todas las consultas HTTP juntas: las tres de abajo y los metodos que la API no ofrece |
+| `@get-workload` | `GET /api/trainer-workloads/{u}` |
+| `@get-workload-month` | `GET /api/trainer-workloads/{u}/years/{y}/months/{m}` |
+| `@search-workload` | `GET /api/trainer-workloads?firstName=&lastName=` |
+| `@not-offered` | los metodos que la API no ofrece (es de solo lectura) |
+| `@workload-updates` | los avisos validos de la cola (ADD y DELETE, orden, repetidos) |
+| `@concurrency`, `@slow` | avisos simultaneos del mismo trainer; el caso que agota los reintentos (el mas lento) |
+
+**Integracion (`integration-tests`)**
+
+| Etiqueta | Que selecciona |
+|---|---|
+| `@integration` | todos los escenarios de este juego (cada archivo lo lleva) |
+| `@smoke` | un solo escenario, el camino mas corto: agendar un training y ver las horas (para comprobar que la plataforma arranca) |
+| `@flow` | agendar trainings y ver las horas en el otro servicio |
+| `@deletion` | borrar un trainee y que sus horas se descuenten |
+| `@negative-flows` | lo que gym-crm rechaza no llega al servicio de horas |
+| `@scaling` | dos copias del servicio de horas sobre la misma cola y la misma base |
+| `@logging` | un mismo id de transaccion en los logs de los dos servicios; ningun secreto en los logs |
+
+### Detalles de las pruebas unitarias y de integracion
+
+- **MongoDB en los tests.** Los de integracion usan [mongo-java-server](https://github.com/bwaldvogel/mongo-java-server), un
+  servidor que habla el protocolo real de Mongo y corre **dentro de la JVM del test** (`EmbeddedTestMongo`, en `test-support`): sin
+  descargas ni Docker, rapido y repetible. Como es una reimplementacion (no construye los indices, no muestra planes), hay un
+  grupo **opcional** de tests contra un `mongod` real: `RealMongoIntegrationTest` (indice con `explain()`, health UP, tipos
+  BSON, concurrencia). Se activa con la variable `MONGODB_TEST_URI` y, sin ella, se omite:
+
+```bash
+MONGODB_TEST_URI=mongodb://localhost:27017 mvn -pl trainer-workload-service -am test -Dtest=RealMongoIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+- **La mensajeria se prueba con un broker ActiveMQ REAL** (`EmbeddedTestBroker` en los tests de componente, con usuario y password
+  y la misma politica de DLQ que `message-broker`; el jar real en los de integracion), no con mocks de JMS: permite publicar de
+  verdad, leer lo que llego a la cola, hacer que el broker tarde, apagarlo o dejar que un mensaje agote sus reintentos y
+  aparezca en la DLQ.
+- **Puertos.** Los servidores de prueba que se apagan y se vuelven a encender en el mismo puerto (broker, MongoDB, los servicios
+  de integracion) usan puertos entre 20000 y 29999 (`FreePort`), fuera del rango que el sistema operativo da a las conexiones
+  salientes: en Windows, con un puerto "libre" del sistema, otra conexion podia quedarse con ese numero mientras el servidor
+  estaba caido y el reinicio fallaba.
+- **Esperas con condicion, nunca pausas fijas.** El consumo de la cola es asincronico: los pasos esperan (Awaitility, con tope) a
+  que la cola quede vacia o a que aparezca el valor esperado.
+- **Mutaciones.** Los cambios mas delicados se probaron rompiendolos a proposito y comprobando que algun test falla. En
+  `Task_Testing`: en gym-crm, la guarda de acceso al propio perfil, la revocacion del token en el logout, el aviso al servicio
+  de horas, un token escrito en el log y la regla de quien participa de un training; y en la integracion, la audiencia del JWT
+  del servicio de horas, que un DELETE se aplique como ADD, que gym-crm no pase el id de transaccion en el mensaje, que se
+  traguen los errores del broker y que el broker no pida autenticacion (15 escenarios fallaron, todos esperados). Antes
+  (`Task_Messaging`): la politica de DLQ, `JMSXGroupID`, la clasificacion 503/504, el chequeo de mensajes repetidos y la
+  sesion transaccional.
+- **Defectos reales que encontraron los escenarios** (corregidos en produccion, con su test unitario): el motivo con que el
+  servicio de horas manda un mensaje a la DLQ repetia los valores recibidos (podian ser datos sensibles), y un anio enorme en la
+  URL de consulta daba 500 en vez de 400.
 - **Concurrencia:** varios avisos simultaneos del mismo trainer (nuevo o existente, con ADD y DELETE mezclados) no pierden
-  minutos (`@Version` + reintento desde la lectura); el mismo mensaje entregado a 6 hilos a la vez se aplica una sola vez. Se
-  prueba con hilos reales, tanto en el servidor en memoria como en un `mongod` real.
-- **Base caida:** `MongoUnavailableIntegrationTest` apaga el servidor Mongo con la aplicacion completa corriendo (503 con
-  `Retry-After`, sin filtrar nada) y lo vuelve a encender (el servicio se recupera solo).
+  minutos (`@Version` + reintento desde la lectura); el mismo mensaje entregado a 6 hilos a la vez se aplica una sola vez.
+- **Base caida:** el servicio responde 503 con `Retry-After`, sin filtrar nada, y se recupera solo cuando la base vuelve.
 - **Independencia (FIRST):** cada test usa datos propios (usernames unicos, una base Mongo de nombre unico por contexto, un
-  broker en un puerto libre).
-- **De punta a punta:** `scripts/verify-platform.sh` (ver arriba).
+  broker en un puerto libre). Ningun escenario depende de otro: cada uno se puede correr solo o en cualquier subconjunto (el
+  motor de Cucumber para JUnit no mezcla el orden, asi que se comprobo partiendo cada juego en dos mitades complementarias,
+  por ejemplo `@negative` y `not @negative`, y corriendolas por separado).
+- **De punta a punta, con un `mongod` real:** `scripts/verify-platform.sh` (ver arriba).
 
 ## Decisiones de diseno y limitaciones conocidas
 
@@ -460,7 +577,9 @@ MONGODB_TEST_URI=mongodb://localhost:27017 mvn -pl trainer-workload-service test
   autenticacion (el enunciado no lo pide).
 - **Eureka quedo como pieza informativa.** Los servicios siguen registrandose (lo entregado en `Task_Microservices`), pero
   ninguna llamada depende de el.
-- **Explicaciones.** [`docs/explicacion-nosql.html`](docs/explicacion-nosql.html) explica `Task_NoSQL`: primero que es NoSQL y
+- **Explicaciones.** [`docs/explicacion-testing.html`](docs/explicacion-testing.html) explica `Task_Testing`: BDD y Cucumber, los
+  tres niveles de prueba, como se eligen los tests desde la linea de comandos y que se encontro probando.
+  [`docs/explicacion-nosql.html`](docs/explicacion-nosql.html) explica `Task_NoSQL`: primero que es NoSQL y
   los conceptos de MongoDB que se usaron, y despues como se reflejaron en el proyecto.
   [`docs/explicacion-mensajeria.html`](docs/explicacion-mensajeria.html) explica `Task_Messaging` paso a paso.
   [`docs/explicacion-microservicios.html`](docs/explicacion-microservicios.html) describe la integracion de
@@ -473,10 +592,16 @@ pom.xml                      POM padre: versiones (Spring Cloud, jjwt, springdoc
 scripts/
   service-token.sh           fabrica un token de servicio para consultar el microservicio a mano
   verify-platform.sh         levanta mongod, el broker, gym-crm y 2 microservicios y verifica la plataforma completa
+  cucumber.sh                corre solo los escenarios de Cucumber que se pidan, por etiquetas (ver "Pruebas")
   probe/QueueProbe.java      cliente JMS de prueba (publicar, leer la DLQ) para verify-platform.sh
   probe/MongoProbe.java      cliente MongoDB de prueba (indices, plan de ejecucion, documentos) para verify-platform.sh
 message-broker/              ActiveMQ embebido: BrokerConfig (auth, KahaDB, DLQ por cola), BrokerProperties
 discovery-server/            Eureka
 trainer-workload-service/    domain (documento Mongo) / repository / service / controller (consulta) / dto / mapper / messaging / security / web.logging / config (Mongo, indices)
 gym-crm/                     el servicio original + integration/workload (publicacion en la cola, notificador con compensacion)
+test-support/                libreria SOLO para tests: cliente HTTP y de la API de gym-crm, broker y MongoDB en la JVM, sonda de colas, base de los mundos de escenario y pasos Cucumber comunes (HTTP, logs, mensajes muertos)
+integration-tests/           tests de integracion con Cucumber: levantan los jars reales y prueban los servicios juntos (sin codigo de produccion)
 ```
+
+Los `.feature` de componente estan en `gym-crm/src/test/resources/features` y `trainer-workload-service/src/test/resources/features`;
+los de integracion, en `integration-tests/src/test/resources/features`.

@@ -1,7 +1,7 @@
 package com.gymcrm.workload.domain;
 
 import com.gymcrm.workload.config.MongoConfig;
-import com.gymcrm.workload.support.EmbeddedTestMongo;
+import com.gymcrm.testsupport.mongo.EmbeddedTestMongo;
 import jakarta.validation.ConstraintViolationException;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterAll;

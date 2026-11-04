@@ -3,7 +3,7 @@ package com.gymcrm.workload.repository;
 import com.gymcrm.workload.config.MongoConfig;
 import com.gymcrm.workload.domain.TrainerTrainingSummary;
 import com.gymcrm.workload.domain.YearSummary;
-import com.gymcrm.workload.support.EmbeddedTestMongo;
+import com.gymcrm.testsupport.mongo.EmbeddedTestMongo;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

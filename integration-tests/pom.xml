@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.gymcrm</groupId>
+        <artifactId>gym-platform</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>integration-tests</artifactId>
+    <name>Integration Tests (Cucumber)</name>
+    <description>Tests de INTEGRACION de la plataforma (Task_Testing, punto 2): levantan los jars REALES de message-broker,
+        trainer-workload-service y gym-crm como procesos y prueban, con Cucumber, que los servicios funcionan JUNTOS.
+        No tiene codigo de produccion: solo tests. Se ejecuta en la fase verify (necesita los jars ya empaquetados).</description>
+
+    <dependencies>
+        <!-- Cliente HTTP, sonda de colas, MongoDB en la JVM y pasos genericos: las mismas piezas de los tests de componente. -->
+        <dependency>
+            <groupId>com.gymcrm</groupId>
+            <artifactId>test-support</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Cucumber: pasos en Java, motor para la JUnit Platform y PicoContainer, que le da a cada escenario SU propio
+             mundo (los pasos lo reciben por constructor). Aca no hay contexto de Spring: los servicios corren en otros
+             procesos, no dentro de la JVM del test. Versiones: BOM de Cucumber en el pom raiz. -->
+        <dependency>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-java</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-picocontainer</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-junit-platform-engine</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-suite</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Esperas con condicion y tope de tiempo (el consumo de la cola es asincronico): nunca pausas fijas. -->
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Failsafe, no Surefire: estos tests corren en la fase integration-test (dentro de `mvn verify`), DESPUES de
+                 empaquetar los jars que levantan. Con `mvn test` este modulo no hace nada, asi el ciclo rapido de los
+                 tests unitarios y de componente no depende de los jars. Las ejecuciones las trae el pom del padre de Boot. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- Donde estan los modulos hermanos (sus jars estan en <modulo>/target) y que version tienen. -->
+                        <platform.root>${project.basedir}/..</platform.root>
+                        <platform.version>${project.version}</platform.version>
+                        <!-- Los logs de cada proceso quedan aca, junto a los informes de Cucumber. -->
+                        <platform.logs>${project.build.directory}/platform-logs</platform.logs>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

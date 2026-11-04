@@ -3,7 +3,7 @@ package com.gymcrm.workload.service;
 import com.gymcrm.workload.config.MongoConfig;
 import com.gymcrm.workload.domain.ActionType;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
-import com.gymcrm.workload.support.EmbeddedTestMongo;
+import com.gymcrm.testsupport.mongo.EmbeddedTestMongo;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

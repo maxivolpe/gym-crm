@@ -1,5 +1,9 @@
 package com.gymcrm.workload.messaging;
 
+import com.fasterxml.jackson.core.JsonLocation;
+import com.fasterxml.jackson.core.JsonParseException;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
 import jakarta.jms.JMSException;
 import jakarta.jms.Message;
@@ -16,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * Convierte el mensaje de la cola en un {@link InboundWorkloadMessage}. El JSON lo lee el convertidor de Spring
@@ -32,7 +37,7 @@ public class WorkloadMessageConverter implements MessageConverter {
     /** Propiedades del mensaje original que se conservan al mandarlo a la cola de mensajes muertos. */
     static final List<String> PRESERVED_PROPERTIES = List.of("_type", "JMSXGroupID", "transactionId");
 
-    private static final int MAX_REASON_LENGTH = 300;
+    private static final int MAX_CAUSE_DEPTH = 10;
 
     private final MappingJackson2MessageConverter json;
     private final Validator validator;
@@ -105,19 +110,40 @@ public class WorkloadMessageConverter implements MessageConverter {
         return clean.length() <= 60 ? clean : clean.substring(0, 60) + "...";
     }
 
-    /** Causa de fondo en una sola linea y acotada, sin el fragmento del contenido que Jackson suele citar. */
+    /**
+     * Por que no se pudo leer, en una sola linea y SIN citar nada de lo recibido. El mensaje de las excepciones de Jackson
+     * repite el valor que no pudo convertir ("Cannot deserialize value of type int from String 'hunter2'", "Text
+     * '2026-02-30' could not be parsed", "Unrecognized token 'abc'"), y un valor puede ser un dato sensible que terminaria
+     * en el log y en la DLQ. Por eso nunca se usa {@code getMessage()}: se dice QUE campo y QUE tipo se esperaba (o donde se
+     * corto el JSON), que es lo que hace falta para corregir el mensaje. El valor esta en el cuerpo original de la DLQ.
+     */
     private static String describe(Throwable failure) {
-        Throwable root = failure;
-        while (root.getCause() != null && root.getCause() != root) {
-            root = root.getCause();
+        Throwable cause = failure;
+        // El limite protege de una cadena de causas circular.
+        for (int depth = 0; cause != null && depth < MAX_CAUSE_DEPTH; depth++, cause = cause.getCause()) {
+            if (cause instanceof JsonMappingException mapping) {
+                return describeMapping(mapping);
+            }
+            if (cause instanceof JsonParseException parse) {
+                JsonLocation where = parse.getLocation();
+                return "JSON mal formado (linea " + where.getLineNr() + ", columna " + where.getColumnNr() + ")";
+            }
         }
-        String text = root.getClass().getSimpleName() + ": " + root.getMessage();
-        // Jackson agrega "at [Source: ...]" con un recorte del cuerpo recibido: se descarta.
-        int source = text.indexOf(" at [Source");
-        if (source >= 0) {
-            text = text.substring(0, source);
+        return failure.getClass().getSimpleName();
+    }
+
+    /** {@code InvalidFormatException en el campo 'trainingDuration' (se esperaba int)}. */
+    private static String describeMapping(JsonMappingException mapping) {
+        StringBuilder reason = new StringBuilder(mapping.getClass().getSimpleName());
+        String path = mapping.getPath().stream()
+                .map(step -> step.getFieldName() != null ? step.getFieldName() : "[" + step.getIndex() + "]")
+                .collect(Collectors.joining("."));
+        if (!path.isEmpty()) {
+            reason.append(" en el campo '").append(path).append("'");
         }
-        text = text.replaceAll("\\s+", " ").trim();
-        return text.length() <= MAX_REASON_LENGTH ? text : text.substring(0, MAX_REASON_LENGTH) + "...";
+        if (mapping instanceof MismatchedInputException mismatch && mismatch.getTargetType() != null) {
+            reason.append(" (se esperaba ").append(mismatch.getTargetType().getSimpleName()).append(")");
+        }
+        return reason.toString();
     }
 }

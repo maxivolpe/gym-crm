@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Year;
 import java.util.List;
 
 /**
@@ -87,7 +88,8 @@ public class TrainerWorkloadController {
                     + "Requiere el scope workload:read.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Horas del mes"),
-            @ApiResponse(responseCode = "400", description = "El anio no es positivo o el mes no esta entre 1 y 12",
+            @ApiResponse(responseCode = "400", description = "El anio no esta entre 1 y 999999999 (el rango de las fechas "
+                    + "de Java) o el mes no esta entre 1 y 12",
                     content = @Content(mediaType = "application/problem+json",
                             schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "404", description = "Nunca se recibio un aviso de ese trainer",
@@ -96,7 +98,7 @@ public class TrainerWorkloadController {
     })
     public ResponseEntity<MonthlyWorkloadResponse> getMonthlyWorkload(
             @PathVariable String username,
-            @PathVariable @Positive int year,
+            @PathVariable @Positive @Max(Year.MAX_VALUE) int year,
             @PathVariable @Min(1) @Max(12) int month) {
         return ResponseEntity.ok(service.getMonthlyWorkload(username, year, month));
     }

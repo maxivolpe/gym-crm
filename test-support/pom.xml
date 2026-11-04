@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.gymcrm</groupId>
+        <artifactId>gym-platform</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>test-support</artifactId>
+    <packaging>jar</packaging>
+
+    <name>Test Support</name>
+    <description>Piezas de TEST compartidas por los tests de componente y de integracion (Task_Testing): un cliente HTTP
+        sin excepciones por status, un broker ActiveMQ y un servidor MongoDB dentro de la JVM, y una sonda para leer y
+        publicar en colas. Ningun servicio lo usa en ejecucion: los consumidores lo declaran con scope test.</description>
+
+    <dependencies>
+        <!-- JsonPath: leer campos del cuerpo de una respuesta ($.username). Ya es parte del starter de test de Boot. -->
+        <dependency>
+            <groupId>com.jayway.jsonpath</groupId>
+            <artifactId>json-path</artifactId>
+        </dependency>
+
+        <!-- Spring JMS + cliente de ActiveMQ: la sonda de colas usa JmsTemplate, igual que los servicios. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-activemq</artifactId>
+        </dependency>
+
+        <!-- Broker ActiveMQ REAL dentro de la JVM (puerto libre, sin disco, con usuario y password y con la misma politica
+             de mensajes muertos que el message-broker). El jaas lo necesita el plugin de usuario y password. -->
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-broker</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-jaas</artifactId>
+        </dependency>
+
+        <!-- Servidor MongoDB escrito en Java (habla el protocolo real): lo usa el microservicio de horas en sus tests. -->
+        <dependency>
+            <groupId>de.bwaldvogel</groupId>
+            <artifactId>mongo-java-server</artifactId>
+        </dependency>
+        <!-- La firma de handleCommand de ese servidor nombra un Channel de Netty: hay que verlo para poder sobrescribirlo. -->
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport</artifactId>
+        </dependency>
+
+        <!-- Pasos de Cucumber que sirven para cualquier servicio HTTP (status, cabeceras, JSON): se escriben una sola
+             vez aca y los usan todos los modulos de test. Las versiones salen del BOM de Cucumber y del de Boot. -->
+        <dependency>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-java</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+        </dependency>
+
+        <!-- Cuerpos JSON armados con Jackson (nada de concatenar strings con comillas). -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <!-- Esperas con condicion y tope de tiempo (los mensajes de la DLQ llegan despues de los reintentos): nunca pausas fijas. -->
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+        </dependency>
+
+        <!-- Captura de lo que la aplicacion escribe en su log (un appender de Logback). -->
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+        </dependency>
+
+        <!-- Tests de las propias piezas de apoyo. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mongodb</groupId>
+            <artifactId>mongodb-driver-sync</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

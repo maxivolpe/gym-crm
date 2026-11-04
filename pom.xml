@@ -28,10 +28,14 @@
         suman (Task_Microservices).</description>
 
     <modules>
+        <!-- test-support va primero: los tests de los servicios lo usan (solo en scope test). -->
+        <module>test-support</module>
         <module>discovery-server</module>
         <module>message-broker</module>
         <module>trainer-workload-service</module>
         <module>gym-crm</module>
+        <!-- integration-tests va ULTIMO: levanta los jars de los modulos de arriba, que tienen que estar empaquetados. -->
+        <module>integration-tests</module>
     </modules>
     <properties>
         <java.version>21</java.version>
@@ -48,6 +52,11 @@
         <jjwt.version>0.13.0</jjwt.version>
         <springdoc.version>2.7.0</springdoc.version>
         <mongo-java-server.version>1.47.0</mongo-java-server.version>
+
+        <!-- Cucumber (Task_Testing): tests de componente y de integracion escritos en Gherkin (BDD). Se eligio la 7.20.1
+             porque esta compilada contra JUnit 5.11, la misma linea que trae Boot 3.4.1: las 7.2x mas nuevas piden
+             JUnit 5.13+ y habria que desalinear el BOM de Boot. Fuera del BOM de Boot, asi que se fija aca una sola vez. -->
+        <cucumber.version>7.20.1</cucumber.version>
 
         <!-- Spring Cloud (Eureka y load balancer). Cada "release train" de Spring
              Cloud es compatible con UNA linea de Spring Boot: la 2024.0.x es la de Boot 3.4.x (la de
@@ -68,6 +77,24 @@
                 <version>${spring-cloud.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+
+            <!-- BOM de Cucumber: fija la version de cucumber-java, cucumber-spring y el motor de JUnit Platform
+                 para que sean compatibles entre si. -->
+            <dependency>
+                <groupId>io.cucumber</groupId>
+                <artifactId>cucumber-bom</artifactId>
+                <version>${cucumber.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- Piezas de test compartidas por los tests de componente y de integracion (cliente HTTP, broker y Mongo
+                 dentro de la JVM, sonda de colas). Solo codigo de TEST: ningun servicio lo usa en ejecucion. -->
+            <dependency>
+                <groupId>com.gymcrm</groupId>
+                <artifactId>test-support</artifactId>
+                <version>${project.version}</version>
             </dependency>
 
             <!-- JWT (Bearer token). jjwt se reparte en tres jars: la API se usa al compilar; la

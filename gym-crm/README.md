@@ -481,9 +481,12 @@ filtro y no un controller, asi que se agrega a la documentacion a mano (`OpenApi
 mvn test
 ```
 
-- **617 tests:** unitarios (Mockito), de slice de controllers (`@WebMvcTest` + `MockMvc`) y de
+- **871 tests:** 617 unitarios (Mockito), de slice de controllers (`@WebMvcTest` + `MockMvc`) y de
   integracion sobre el contexto real (`SecurityIntegrationTest`, `RestApiIntegrationTest`,
-  `ActuatorIntegrationTest`, `GymCrmIntegrationTest`, `ConsoleRunnerTest`, `WorkloadMessagingIntegrationTest`).
+  `ActuatorIntegrationTest`, `GymCrmIntegrationTest`, `ConsoleRunnerTest`, `WorkloadMessagingIntegrationTest`), mas
+  **254 escenarios Cucumber de componente** (`src/test/resources/features`, lanzados por `CucumberComponentTest`): la
+  aplicacion real, por HTTP, con casos positivos, negativos y limites. Se pueden correr por separado y por etiqueta
+  (`scripts/cucumber.sh gym-crm "@login"`); ver "Pruebas" en el README de la raiz.
 - **Integracion con trainer-workload-service:** `JmsTrainerWorkloadClientBrokerTest` y `WorkloadMessagingIntegrationTest` usan un
   broker ActiveMQ REAL dentro de la JVM (`EmbeddedTestBroker`) para leer lo que llega a la cola y provocar timeouts de
   confirmacion, caidas y credenciales rechazadas; verifican el rollback, la compensacion y la reconexion.
@@ -497,9 +500,10 @@ mvn test
 - `RestApiIntegrationTest` recorre la API completa sin mocks: los 17 endpoints y las notas del PDF
   (cascade delete, autenticacion antes de resolver referencias, ausencia de passwords y tokens en los
   logs, Swagger con sus endpoints y codigos). Cada clase de integracion usa su propia base H2.
-- **Cobertura JaCoCo:** 98,6 % de lineas (el build exige un minimo de 80%); las clases de seguridad
+- **Cobertura JaCoCo:** 98,9 % de lineas (el build exige un minimo de 80%); las clases de seguridad
   estan al 100%. Reporte en `target/site/jacoco/index.html` despues de `mvn test`.
-- Los tests son independientes: la suite pasa con orden aleatorio de metodos y de clases.
+- Los tests son independientes: los JUnit pasan con orden aleatorio de metodos y de clases, y cada escenario Cucumber crea sus
+  propios usuarios (con un sufijo propio), asi que ninguno depende de otro ni del orden en que corran.
 
 ## Estructura
 

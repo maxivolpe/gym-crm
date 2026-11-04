@@ -4,7 +4,7 @@ import com.gymcrm.workload.domain.ActionType;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
 import com.gymcrm.workload.security.ServiceJwtProperties;
 import com.gymcrm.workload.service.TrainerTrainingSummaryService;
-import com.gymcrm.workload.support.EmbeddedTestMongo;
+import com.gymcrm.testsupport.mongo.EmbeddedTestMongo;
 import com.gymcrm.workload.support.TestTokens;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;

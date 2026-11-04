@@ -189,6 +189,37 @@
             <artifactId>activemq-jaas</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!-- Task_Testing: tests de COMPONENTE en Gherkin (BDD). Cucumber corre sobre JUnit Platform: el engine descubre
+             los .feature y la suite (@Suite) los lanza desde Maven; cucumber-spring levanta el contexto REAL de Spring
+             Boot para los escenarios. Versiones: BOM de Cucumber (POM padre). -->
+        <dependency>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-java</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-spring</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-junit-platform-engine</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-suite</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Cliente HTTP, broker ActiveMQ en la JVM y sonda de colas compartidos con los demas modulos de test. -->
+        <dependency>
+            <groupId>com.gymcrm</groupId>
+            <artifactId>test-support</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

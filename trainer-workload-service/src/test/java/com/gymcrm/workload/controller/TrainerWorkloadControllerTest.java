@@ -172,6 +172,7 @@ class TrainerWorkloadControllerTest {
             "/api/trainer-workloads/John.Doe/years/2026/months/0",
             "/api/trainer-workloads/John.Doe/years/0/months/10",
             "/api/trainer-workloads/John.Doe/years/-5/months/10",
+            "/api/trainer-workloads/John.Doe/years/1000000000/months/10",
             "/api/trainer-workloads/John.Doe/years/abc/months/10",
             "/api/trainer-workloads/John.Doe/years/2026/months/octubre"})
     @DisplayName("GET con anio o mes invalido responde 400, nunca 500")

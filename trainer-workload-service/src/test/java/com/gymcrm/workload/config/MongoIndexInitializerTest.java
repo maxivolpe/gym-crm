@@ -1,7 +1,7 @@
 package com.gymcrm.workload.config;
 
 import com.gymcrm.workload.domain.TrainerTrainingSummary;
-import com.gymcrm.workload.support.EmbeddedTestMongo;
+import com.gymcrm.testsupport.mongo.EmbeddedTestMongo;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

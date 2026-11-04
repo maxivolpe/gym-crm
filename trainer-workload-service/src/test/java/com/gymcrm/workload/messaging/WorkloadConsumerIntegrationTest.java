@@ -3,7 +3,7 @@ package com.gymcrm.workload.messaging;
 import com.gymcrm.workload.dto.WorkloadUpdateRequest;
 import com.gymcrm.workload.exception.TrainerWorkloadNotFoundException;
 import com.gymcrm.workload.service.TrainerTrainingSummaryService;
-import com.gymcrm.workload.support.EmbeddedTestBroker;
+import com.gymcrm.testsupport.broker.EmbeddedTestBroker;
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.TextMessage;
 import com.gymcrm.workload.support.WithEmbeddedMongo;
