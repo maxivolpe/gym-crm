@@ -1,0 +1,27 @@
+# Lo que NO viaja al contexto de `docker build` (la raiz del repo). Un contexto chico hace el build
+# mas rapido y evita que entren al build cosas que no le corresponden (binarios viejos, secretos).
+
+# Resultados de compilaciones anteriores: la imagen compila de cero dentro de Docker.
+**/target
+
+# Control de versiones y herramientas de editor / agente.
+.git
+.gitignore
+.idea
+.claude
+**/*.iml
+
+# Datos de ejecucion locales (KahaDB del broker, logs) y zips de entregas anteriores.
+**/activemq-data
+**/logs
+*.zip
+
+# Secretos del entorno: el .env lo lee docker compose en tu maquina, nunca debe entrar a una imagen.
+.env
+.env.*
+
+# Documentacion y scripts de verificacion: no hacen falta para compilar.
+docs
+**/docs
+scripts
+*.md

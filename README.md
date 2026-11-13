@@ -585,10 +585,28 @@ MONGODB_TEST_URI=mongodb://localhost:27017 mvn -pl trainer-workload-service -am 
   [`docs/explicacion-microservicios.html`](docs/explicacion-microservicios.html) describe la integracion de
   `Task_Microservices` (HTTP + circuit breaker), que esta reemplazada por la de este README.
 
+## Docker
+
+`gym-crm` (el principal), `trainer-workload-service` (el de reporte) y `message-broker` tienen su `Dockerfile` (multi-stage, JRE 21,
+usuario sin privilegios, healthcheck). Las imagenes corren **solas** con las integraciones apagadas (H2, sin cola ni Mongo), o
+**juntas** con PostgreSQL, MongoDB y ActiveMQ en una red propia (`gym-net`):
+
+```bash
+docker build -f gym-crm/Dockerfile -t gym-crm:1.0 .      # idem trainer-workload-service y message-broker
+cp .env.example .env                                     # completar los secretos
+docker compose up -d                                     # gym-crm :8090, trainer-workload-service :8091
+```
+
+Guia completa, con los comandos de cada subtarea, como mirar los logs desde adentro de los contenedores y las trampas
+conocidas: [`docs/DOCKER.md`](docs/DOCKER.md).
+
 ## Estructura del repositorio
 
 ```
 pom.xml                      POM padre: versiones (Spring Cloud, jjwt, springdoc, mongo-java-server) y regla de cobertura
+docker-compose.yml           la plataforma completa en contenedores (2 servicios + cola + PostgreSQL + MongoDB) en la red gym-net
+docker/                      logback-container.xml (logs a consola y archivo, solo en las imagenes) y manual.sh (lo mismo sin compose)
+*/Dockerfile                 gym-crm, trainer-workload-service y message-broker (contexto de build: la raiz del repo)
 scripts/
   service-token.sh           fabrica un token de servicio para consultar el microservicio a mano
   verify-platform.sh         levanta mongod, el broker, gym-crm y 2 microservicios y verifica la plataforma completa

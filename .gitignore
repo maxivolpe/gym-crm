@@ -146,3 +146,6 @@ gradle-app.setting
 .classpath
 
 # End of https://www.toptal.com/developers/gitignore/api/java,intellij,gradle
+
+# Docker Compose: secretos locales (la plantilla versionada es .env.example)
+.env

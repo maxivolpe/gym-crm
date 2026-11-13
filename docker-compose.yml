@@ -1,0 +1,140 @@
+# ==================================================================================================
+# Plataforma completa en Docker, CON las integraciones encendidas (Subtarea 2):
+#
+#   gym-crm  ──(SQL)──────────▶ postgres
+#      │
+#      └──(cola ActiveMQ)────▶ message-broker ──(cola)──▶ trainer-workload-service ──(documentos)──▶ mongo
+#
+# Los 5 contenedores comparten UNA red propia (gym-net). En una red definida por el usuario Docker trae un
+# DNS interno: cada servicio se encuentra por su NOMBRE (postgres, mongo, message-broker), no por IP, y la IP
+# puede cambiar sin que nada se rompa. Por eso las URLs de abajo dicen `postgres`, `mongo` y `message-broker`.
+#
+# Uso (los secretos salen de un archivo .env que NO se versiona: copiar .env.example y completarlo):
+#   docker compose up -d --build        levanta todo (construye las imagenes si hace falta)
+#   docker compose ps                   estado y health de cada contenedor
+#   docker compose logs -f gym-crm      sigue el log de un servicio
+#   docker compose down                 apaga y borra los contenedores (los datos quedan en los volumenes)
+#   docker compose down -v              ademas borra los volumenes (base de datos y mensajes)
+#
+# Detalle y comandos equivalentes sin compose: docs/DOCKER.md
+# ==================================================================================================
+
+name: gym-platform
+
+services:
+
+  # ---- Base de datos relacional de gym-crm --------------------------------------------------------
+  postgres:
+    image: postgres:17-alpine
+    container_name: gym-postgres
+    environment:
+      # La imagen oficial crea este usuario y esta base la primera vez que arranca con el volumen vacio.
+      # Son los mismos nombres que el perfil `dev` de gym-crm usa por defecto (DB_NAME / DB_USERNAME).
+      POSTGRES_DB: gymcrm_dev
+      POSTGRES_USER: gymcrm_dev
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en el archivo .env (copiar .env.example)}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [gym-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gymcrm_dev -d gymcrm_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # SIN `ports:` a proposito. La base solo la necesita gym-crm, que esta en la misma red; publicarla al host
+    # la dejaria expuesta (y chocaria con un PostgreSQL local en el 5432). Para mirarla: docker exec -it gym-postgres psql ...
+
+  # ---- Base de documentos de trainer-workload-service ---------------------------------------------
+  mongo:
+    image: mongo:8.0
+    container_name: gym-mongo
+    volumes:
+      - mongo-data:/data/db
+    networks: [gym-net]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok === 1 ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Sin `ports:` por la misma razon (y un MongoDB local ocupa el 27017). Sin autenticacion: solo es alcanzable
+    # desde gym-net. Para un entorno real: usuario y password en MONGODB_URI.
+
+  # ---- La cola (ActiveMQ) que une a los dos servicios ---------------------------------------------
+  message-broker:
+    build:
+      context: .
+      dockerfile: message-broker/Dockerfile
+    image: gym-message-broker:1.0
+    container_name: gym-message-broker
+    environment:
+      BROKER_PASSWORD: ${BROKER_PASSWORD:?Falta BROKER_PASSWORD en el archivo .env (copiar .env.example)}
+    volumes:
+      # Los mensajes aceptados por el broker sobreviven a `docker compose down` (no a `down -v`).
+      - broker-data:/data
+    networks: [gym-net]
+    # El healthcheck ya viene en la imagen (el puerto 61616 acepta conexiones).
+
+  # ---- Microservicio principal ("Main") ------------------------------------------------------------
+  gym-crm:
+    build:
+      context: .
+      dockerfile: gym-crm/Dockerfile
+    image: gym-crm:1.0
+    container_name: gym-crm
+    depends_on:
+      postgres:
+        condition: service_healthy
+      message-broker:
+        condition: service_healthy
+    environment:
+      # Estas variables PISAN los valores "integraciones apagadas" que trae la imagen.
+      SPRING_PROFILES_ACTIVE: dev                    # perfil con PostgreSQL en vez de H2
+      DB_HOST: postgres                              # el NOMBRE del servicio, resuelto por el DNS de gym-net
+      DB_PORT: "5432"
+      DB_NAME: gymcrm_dev
+      DB_USERNAME: gymcrm_dev
+      DB_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en el archivo .env (copiar .env.example)}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en el archivo .env (copiar .env.example)}
+      GYMCRM_INTEGRATION_WORKLOAD_ENABLED: "true"    # vuelve a publicar los avisos en la cola
+      BROKER_URL: tcp://message-broker:61616
+      BROKER_PASSWORD: ${BROKER_PASSWORD:?Falta BROKER_PASSWORD en el archivo .env (copiar .env.example)}
+    ports:
+      # host:contenedor. Dentro de la red el servicio escucha en 8080; hacia el host sale por GYM_CRM_PORT
+      # (8090 por defecto, porque 8080 suele estar ocupado en una maquina de desarrollo).
+      - "${GYM_CRM_PORT:-8090}:8080"
+    networks: [gym-net]
+
+  # ---- Microservicio de reporte ("Report") ---------------------------------------------------------
+  trainer-workload-service:
+    build:
+      context: .
+      dockerfile: trainer-workload-service/Dockerfile
+    image: trainer-workload-service:1.0
+    container_name: trainer-workload-service
+    depends_on:
+      mongo:
+        condition: service_healthy
+      message-broker:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      GYMCRM_WORKLOAD_MESSAGING_ENABLED: "true"        # consume la cola
+      GYMCRM_WORKLOAD_MONGO_ENSURE_INDEXES: "true"     # crea el indice firstName+lastName en Mongo
+      MANAGEMENT_HEALTH_MONGO_ENABLED: "true"          # el health vigila a Mongo
+      MONGODB_URI: mongodb://mongo:27017/gymcrm_workload_dev
+      BROKER_URL: tcp://message-broker:61616
+      BROKER_PASSWORD: ${BROKER_PASSWORD:?Falta BROKER_PASSWORD en el archivo .env (copiar .env.example)}
+      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:?Falta SERVICE_JWT_SECRET en el archivo .env (copiar .env.example)}
+    ports:
+      - "${WORKLOAD_PORT:-8091}:8081"
+    networks: [gym-net]
+
+networks:
+  gym-net:
+    name: gym-net        # nombre fijo: sin esto compose lo llamaria gym-platform_gym-net
+    driver: bridge       # red virtual privada en el host (es el valor por defecto; se deja explicito)
+
+volumes:
+  postgres-data:
+  mongo-data:
+  broker-data:

@@ -1,0 +1,45 @@
+<configuration>
+
+    <!--
+        Configuracion de logs SOLO PARA CONTENEDORES (gym-crm y trainer-workload-service). Las imagenes la copian a
+        /app/config y la activan con LOGGING_CONFIG (la propiedad logging.config de Spring Boot); el logback.xml de
+        cada servicio, el que se usa fuera de Docker, no se toca.
+
+        Escribe cada linea en DOS lugares con el MISMO formato que el logback.xml del servicio:
+          1) la consola (stdout): es lo que lee `docker logs` y lo que recoge cualquier plataforma de logs.
+          2) un archivo (APP_LOG_FILE, p. ej. /app/logs/gym-crm.log): es lo que se ve entrando al contenedor con
+             `docker exec -it <contenedor> sh` y haciendo `tail -f` o `grep`. Rota por dia y por tamanio, y el total
+             esta acotado, asi el archivo no llena el disco del contenedor.
+
+        El nivel de com.gymcrm lo sigue definiendo logging.level.com.gymcrm del perfil activo, como siempre.
+    -->
+
+    <!-- Valor por defecto si la imagen no define APP_LOG_FILE (no deberia pasar). -->
+    <property name="APP_LOG_FILE" value="${APP_LOG_FILE:-/app/logs/app.log}"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [txId=%X{transactionId}] - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${APP_LOG_FILE}</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${APP_LOG_FILE}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>7</maxHistory>
+            <totalSizeCap>100MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <!-- En el archivo se agrega la fecha: ahi sobreviven varios dias y la hora sola no alcanza. -->
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} [txId=%X{transactionId}] - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+
+</configuration>
