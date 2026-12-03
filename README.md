@@ -1,5 +1,27 @@
 # Gym Platform
 
+[![Tests](https://github.com/maxivolpe/gym-crm/actions/workflows/tests.yml/badge.svg)](https://github.com/maxivolpe/gym-crm/actions/workflows/tests.yml)
+
+Proyecto que fui construyendo por etapas en la práctica de **EPAM Latam (Java React Campus, 2026)**: arrancó como
+un monolito Spring Boot y terminó como una plataforma con un microservicio, mensajería y contenedores. Lo hice yo solo.
+
+**En resumen**
+
+- **API REST** (Spring Boot 3, Java 21) con **JWT sin estado**: el token vence a los 30 minutos, se revoca al cerrar
+  sesión y las contraseñas van con BCrypt. Tests contra tokens adulterados, vencidos, revocados y con `alg=none`.
+- **Bloqueo por intentos fallidos atómico** (3 fallos, 5 minutos), probado con logins simultáneos.
+- **Microservicio** que calcula las horas de cada trainer y las guarda en **MongoDB**. El monolito le avisa por una
+  cola de **ActiveMQ** dentro de su transacción; el consumidor es **idempotente** y los mensajes inválidos van a una
+  **dead letter queue**.
+- **Observabilidad:** health indicators propios, métricas de Micrometer para Prometheus y perfiles `local`, `dev`,
+  `stg` y `prod` que no arrancan si falta un secreto.
+- **Docker Compose** para levantar toda la plataforma.
+- **~1.400 tests** (JUnit 5, Mockito, MockMvc, Cucumber) y cobertura de líneas del **98,9 %** en `gym-crm` (JaCoCo),
+  más pruebas de punta a punta que levantan los servicios como procesos reales y simulan caídas del broker y de la base.
+
+---
+
+
 Plataforma del Gym CRM sobre Spring Boot: el monolito original (`gym-crm`) y los servicios que se le suman:
 `trainer-workload-service` (calcula las horas mensuales de cada trainer y las guarda en **MongoDB**, desde `Task_NoSQL`),
 `discovery-server` (registro Eureka) y, desde `Task_Messaging`, `message-broker` (ActiveMQ), por donde `gym-crm` le avisa al
